@@ -8,7 +8,9 @@
 #include "ignition_module_node.h"
 #include "engine_context.h"
 #include "fuel_node.h"
+#include "supercharger_node.h"
 #include "throttle_nodes.h"
+#include "turbocharger_node.h"
 
 #include "engine_sim.h"
 
@@ -129,6 +131,14 @@ namespace es_script {
                 ccParams.Head = engine->getHead(ccParams.Piston->getCylinderBank()->getIndex());
                 engine->getChamber(i)->initialize(ccParams);
             }
+
+            for (const SuperchargerAttachment &sc : m_superchargers) {
+                sc.supercharger->generate(engine, sc.intake, &context);
+            }
+
+            for (const TurbochargerAttachment &turbo : m_turbochargers) {
+                turbo.turbocharger->generate(engine, turbo.intake, &context);
+            }
         }
 
         void addCrankshaft(CrankshaftNode *crankshaft) {
@@ -149,6 +159,18 @@ namespace es_script {
             m_ignitionModule = ignitionModule;
         }
 
+        void addSupercharger(SuperchargerNode *supercharger, IntakeNode *intake) {
+            if (supercharger != nullptr && intake != nullptr) {
+                m_superchargers.push_back({ supercharger, intake });
+            }
+        }
+
+        void addTurbocharger(TurbochargerNode *turbocharger, IntakeNode *intake) {
+            if (turbocharger != nullptr && intake != nullptr) {
+                m_turbochargers.push_back({ turbocharger, intake });
+            }
+        }
+
     protected:
         virtual void registerInputs() {
             addInput("name", &m_parameters.name);
@@ -161,9 +183,14 @@ namespace es_script {
             addInput("fuel", &m_fuel, InputTarget::Type::Object);
             addInput("throttle", &m_throttle, InputTarget::Type::Object);
             addInput("simulation_frequency", &m_parameters.initialSimulationFrequency);
+            addInput("max_sle_solver_steps", &m_unusedInt);
+            addInput("fluid_simulation_steps", &m_unusedInt);
+            addInput("convolution", &m_unusedFloat);
             addInput("hf_gain", &m_parameters.initialHighFrequencyGain);
             addInput("jitter", &m_parameters.initialJitter);
             addInput("noise", &m_parameters.initialNoise);
+            addInput("heat_transfer_coefficient", &m_unusedFloat);
+            addInput("block_temperature", &m_unusedFloat);
 
             ObjectReferenceNode<EngineNode>::registerInputs();
         }
@@ -179,9 +206,23 @@ namespace es_script {
         IgnitionModuleNode *m_ignitionModule = nullptr;
         FuelNode *m_fuel = nullptr;
 
+        struct SuperchargerAttachment {
+            SuperchargerNode *supercharger = nullptr;
+            IntakeNode *intake = nullptr;
+        };
+
+        struct TurbochargerAttachment {
+            TurbochargerNode *turbocharger = nullptr;
+            IntakeNode *intake = nullptr;
+        };
+
         Engine::Parameters m_parameters;
         std::vector<CrankshaftNode *> m_crankshafts;
         std::vector<CylinderBankNode *> m_cylinderBanks;
+        std::vector<SuperchargerAttachment> m_superchargers;
+        std::vector<TurbochargerAttachment> m_turbochargers;
+        int m_unusedInt = 0;
+        double m_unusedFloat = 0.0;
     };
 
 } /* namespace es_script */

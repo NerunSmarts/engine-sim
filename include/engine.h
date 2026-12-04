@@ -9,6 +9,7 @@
 #include "cylinder_bank.h"
 #include "cylinder_head.h"
 #include "exhaust_system.h"
+#include "forced_induction.h"
 #include "ignition_module.h"
 #include "intake.h"
 #include "combustion_chamber.h"
@@ -16,6 +17,7 @@
 #include "throttle.h"
 
 #include <string>
+#include <vector>
 
 class Simulator;
 class Vehicle;
@@ -102,6 +104,14 @@ class Engine : public Part {
         CombustionChamber *getChamber(int i) const { return &m_combustionChambers[i]; }
         Fuel *getFuel() { return &m_fuel; }
 
+        void addSupercharger(Supercharger *supercharger) { m_superchargers.push_back(supercharger); }
+        void addTurbocharger(Turbocharger *turbocharger) { m_turbochargers.push_back(turbocharger); }
+        int getSuperchargerCount() const { return static_cast<int>(m_superchargers.size()); }
+        int getTurbochargerCount() const { return static_cast<int>(m_turbochargers.size()); }
+        Supercharger *getSupercharger(int i) const { return m_superchargers[i]; }
+        Turbocharger *getTurbocharger(int i) const { return m_turbochargers[i]; }
+        bool hasForcedInduction() const { return !m_superchargers.empty() || !m_turbochargers.empty(); }
+
         double getSimulationFrequency() const { return m_initialSimulationFrequency; }
         double getInitialHighFrequencyGain() const { return m_initialHighFrequencyGain; }
         double getInitialNoise() const { return m_initialNoise; }
@@ -141,6 +151,9 @@ class Engine : public Part {
 
         Intake *m_intakes;
         int m_intakeCount;
+
+        std::vector<Supercharger *> m_superchargers;
+        std::vector<Turbocharger *> m_turbochargers;
 
         IgnitionModule m_ignitionModule;
         Fuel m_fuel;

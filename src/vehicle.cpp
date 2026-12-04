@@ -11,6 +11,8 @@ Vehicle::Vehicle() {
     m_tireRadius = 0;
     m_travelledDistance = 0;
     m_rollingResistance = 0;
+    m_brakePressure = 0;
+    m_maxBrakeForce = -1.0;
 }
 
 Vehicle::~Vehicle() {
@@ -24,6 +26,7 @@ void Vehicle::initialize(const Parameters &params) {
     m_diffRatio = params.diffRatio;
     m_tireRadius = params.tireRadius;
     m_rollingResistance = params.rollingResistance;
+    m_maxBrakeForce = params.maxBrakeForce;
 }
 
 void Vehicle::update(double dt) {
@@ -48,4 +51,20 @@ double Vehicle::linearForceToVirtualTorque(double force) const {
     const double rotationToKineticRatio =
         std::sqrt(m_rotatingMass->I / m_mass);
     return rotationToKineticRatio * force;
+}
+
+void Vehicle::setBrakePressure(double pressure) {
+    if (pressure < 0.0) {
+        m_brakePressure = 0.0;
+    }
+    else if (pressure > 1.0) {
+        m_brakePressure = 1.0;
+    }
+    else {
+        m_brakePressure = pressure;
+    }
+}
+
+double Vehicle::getMaxBrakeForce() const {
+    return (m_maxBrakeForce > 0.0) ? m_maxBrakeForce : (m_mass * 9.81 * 1.2);
 }

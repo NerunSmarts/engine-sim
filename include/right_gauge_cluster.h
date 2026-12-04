@@ -46,12 +46,14 @@ class RightGaugeCluster : public UiElement {
         LabeledGauge *m_manifoldVacuumGauge;
         LabeledGauge *m_intakeCfmGauge;
         LabeledGauge *m_volumetricEffGauge;
+        LabeledGauge *m_forcedInductionRpmGauge;
         FuelCluster *m_fuelCluster;
         ThrottleDisplay *m_throttleDisplay;
         AfrCluster *m_afrCluster;
         FiringOrderDisplay *m_combusionChamberStatus;
         std::string m_speedUnits;
         std::string m_pressureUnits;
+        std::string m_boostUnits;
         bool m_isAbsolute;
 };
 

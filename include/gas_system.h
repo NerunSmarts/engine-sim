@@ -10,9 +10,12 @@
 class GasSystem {
     public:
         struct Mix {
-            double p_fuel = 0.0;
-            double p_inert = 1.0;
-            double p_o2 = 0.0;
+            Mix(double fuel = 0.0, double inert = 1.0, double o2 = 0.0)
+                : p_fuel(fuel), p_inert(inert), p_o2(o2) {}
+
+            double p_fuel;
+            double p_inert;
+            double p_o2;
         };
 
         struct State {
@@ -91,6 +94,7 @@ class GasSystem {
         inline double kineticEnergyPerMol() const { return kineticEnergy(1.0); }
         inline double totalEnergy() const;
         inline double bulkKineticEnergy() const;
+        inline double c_squared() const;
         inline double c() const;
         inline double dynamicPressure(double dx, double dy) const;
         inline double mass() const;
@@ -113,6 +117,7 @@ class GasSystem {
 
         double m_chokedFlowLimit = 0;
         double m_chokedFlowFactorCached = 0;
+        double m_invHeatCapacityRatio = 5.0 / 7.0;
 
         double m_width = 0.0;
         double m_height = 0.0;
@@ -161,15 +166,17 @@ inline double GasSystem::kineticEnergy(double n) const {
     return (kineticEnergy() / this->n()) * n;
 }
 
-inline double GasSystem::c() const {
+inline double GasSystem::c_squared() const {
     if (n() == 0 || kineticEnergy() == 0) return 0;
 
+    // staticPressure / density simplifies cleanly with volume() cancelling out
     const double hcr = heatCapacityRatio();
-    const double staticPressure = pressure();
-    const double density = approximateDensity();
-    const double c = std::sqrt(staticPressure * hcr / density);
+    return (kineticEnergy() * (2.0 * hcr)) / (m_degreesOfFreedom * mass());
+}
 
-    return c;
+inline double GasSystem::c() const {
+    const double cSq = c_squared();
+    return (cSq > 0.0) ? std::sqrt(cSq) : 0.0;
 }
 
 inline double GasSystem::totalEnergy() const {
@@ -195,9 +202,10 @@ inline double GasSystem::bulkKineticEnergy() const {
 
 inline double GasSystem::dynamicPressure(double dx, double dy) const {
     if (n() == 0 || kineticEnergy() == 0) return 0;
+    if (m_state.momentum[0] == 0.0 && m_state.momentum[1] == 0.0) return 0;
 
-    const double inverseMass = 1 / this->mass();
-    const double v = inverseMass * (dx * m_state.momentum[0] + dy * m_state.momentum[1]);
+    const double m = this->mass();
+    const double v = (dx * m_state.momentum[0] + dy * m_state.momentum[1]) / m;
 
     if (v <= 0) {
         return 0;
@@ -205,12 +213,11 @@ inline double GasSystem::dynamicPressure(double dx, double dy) const {
 
     const double hcr = heatCapacityRatio();
     const double staticPressure = pressure();
-    const double density = approximateDensity();
-    const double c_squared = staticPressure * hcr / density;
-    const double machNumber_squared = v * v / c_squared;
+    const double c_sq = (kineticEnergy() * (2.0 * hcr)) / (m_degreesOfFreedom * m);
+    const double machNumber_squared = (v * v) / c_sq;
 
     // Below is equivalent to:
-    // staticPressure * pow(1 + ((hcr - 1) / 2) * machNumber * machNumber, hcr / (hcr - 1)) - 1)
+    // staticPressure * (pow(1 + ((hcr - 1) / 2) * machNumber^2, hcr / (hcr - 1)) - 1)
 
     const double x = 1 + ((hcr - 1) / 2) * machNumber_squared;
     double x_d;

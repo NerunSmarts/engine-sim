@@ -28,6 +28,17 @@ class Synthesizer {
             float levelerTarget = 30000.0f;
             float levelerMaxGain = 1.9f;
             float levelerMinGain = 0.00001f;
+            float forcedInductionVolume = 0.7f;
+            float superchargerHighFreqVolume = 0.032f;
+        };
+
+        struct ForcedInductionState {
+            float superchargerFreq = 0.0f;
+            float superchargerAmplitude = 0.0f;
+            float turboFreq = 0.0f;
+            float turboAmplitude = 0.0f;
+            float bovAmplitude = 0.0f;
+            float airRushAmplitude = 0.0f;
         };
 
         struct Parameters {
@@ -71,6 +82,7 @@ class Synthesizer {
         int readAudioOutput(int samples, int16_t *buffer);
 
         void writeInput(const double *data);
+        void setForcedInductionState(const ForcedInductionState &state);
         void endInputBlock();
 
         void waitProcessed();
@@ -87,6 +99,7 @@ class Synthesizer {
         double getInputSampleRate() const { return m_inputSampleRate; }
 
         int16_t renderAudio(int inputOffset);
+        float renderForcedInductionAudio(float levelingTarget);
 
         double getLevelerGain();
         AudioParameters getAudioParameters();
@@ -119,6 +132,16 @@ class Synthesizer {
         std::condition_variable m_cv0;
 
         ProcessingFilters *m_filters;
+
+        ForcedInductionState m_fiTargetState;
+        ForcedInductionState m_fiCurrentState;
+        double m_scPhase = 0.0;
+        double m_turboPhase = 0.0;
+        double m_bovModPhase = 0.0;
+        float m_fiBandLow = 0.0f;
+        float m_fiBandHigh = 0.0f;
+        uint32_t m_fiRngState = 0x12345678u;
+        uint32_t m_audioRngState = 0x9E3779B9u;
 };
 
 #endif /* ATG_ENGINE_SIM_ENGINE_SYNTHESIZER_H */

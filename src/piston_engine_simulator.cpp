@@ -3,6 +3,7 @@
 #include "../include/constants.h"
 #include "../include/units.h"
 
+#include <algorithm>
 #include <cmath>
 #include <assert.h>
 #include <chrono>
@@ -27,13 +28,13 @@ PistonEngineSimulator::PistonEngineSimulator() {
 }
 
 PistonEngineSimulator::~PistonEngineSimulator() {
+    stopCylinderWorkers();
     assert(m_crankConstraints == nullptr);
     assert(m_cylinderWallConstraints == nullptr);
     assert(m_linkConstraints == nullptr);
     assert(m_crankshaftFrictionConstraints == nullptr);
     assert(m_exhaustFlowStagingBuffer == nullptr);
     assert(m_delayFilters == nullptr);
-    assert(m_antialiasingFilters == nullptr);
 }
 
 void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Transmission *transmission) {
@@ -100,6 +101,11 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
 
     m_vehicleDrag.initialize(&m_vehicleMass, m_vehicle);
     m_system->addConstraint(&m_vehicleDrag);
+
+    m_vehicleBrakes.setBody(&m_vehicleMass);
+    m_vehicleBrakes.m_minTorque = 0.0;
+    m_vehicleBrakes.m_maxTorque = 0.0;
+    m_system->addConstraint(&m_vehicleBrakes);
 
     m_vehicleMass.reset();
     m_vehicleMass.m = 1.0;
@@ -181,8 +187,172 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
     m_starterMotor.m_rotationSpeed = -m_engine->getStarterSpeed();
     m_system->addConstraint(&m_starterMotor);
 
+    for (int i = 0; i < m_engine->getSuperchargerCount(); ++i) {
+        m_system->addForceGenerator(m_engine->getSupercharger(i));
+    }
+
     placeAndInitialize();
     initializeSynthesizer();
+    startCylinderWorkers(cylinderCount);
+}
+
+void PistonEngineSimulator::setMultithreadingEnabled(bool enabled) {
+    m_multithreadingEnabled = enabled;
+    if (!enabled) {
+        stopCylinderWorkers();
+    }
+    else if (m_engine != nullptr) {
+        startCylinderWorkers(m_engine->getCylinderCount());
+    }
+}
+
+void PistonEngineSimulator::startCylinderWorkers(int cylinderCount) {
+    stopCylinderWorkers();
+    m_workerCylinderCount = cylinderCount;
+    if (!m_multithreadingEnabled || cylinderCount < 6) {
+        return;
+    }
+
+    const unsigned hw = std::thread::hardware_concurrency();
+    const int desiredWorkers = (cylinderCount >= 8) ? 3 : 1;
+    const int maxWorkers = (hw > 2) ? static_cast<int>(std::min<unsigned>(hw - 2, desiredWorkers)) : 0;
+    const int workerCount = std::min(cylinderCount / 2 - 1, maxWorkers);
+    if (workerCount <= 0) {
+        return;
+    }
+
+    m_workersRunning.store(true, std::memory_order_release);
+    m_workerBatchActive.store(false, std::memory_order_release);
+    m_workerTaskGen.store(0, std::memory_order_release);
+    m_workerDoneCount.store(0, std::memory_order_release);
+
+    const int totalParticipants = workerCount + 1;
+    m_cylinderWorkers.reserve(static_cast<size_t>(workerCount));
+    for (int i = 0; i < workerCount; ++i) {
+        m_cylinderWorkers.emplace_back(
+            &PistonEngineSimulator::cylinderWorkerLoop,
+            this,
+            i,
+            totalParticipants);
+    }
+}
+
+void PistonEngineSimulator::stopCylinderWorkers() {
+    if (m_cylinderWorkers.empty()) {
+        m_workersRunning.store(false, std::memory_order_release);
+        m_workerBatchActive.store(false, std::memory_order_release);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_workerMutex);
+        m_workersRunning.store(false, std::memory_order_release);
+        m_workerBatchActive.store(false, std::memory_order_release);
+    }
+    m_workerTaskGen.fetch_add(1, std::memory_order_release);
+    m_workerBatchCv.notify_all();
+
+    for (std::thread &worker : m_cylinderWorkers) {
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+    m_cylinderWorkers.clear();
+    m_workerCylinderCount = 0;
+}
+
+void PistonEngineSimulator::executeCylinderRange(CylinderTask task, int startIdx, int endIdx, double dt) {
+    if (task == CylinderTask::UpdateChamber) {
+        for (int i = startIdx; i < endIdx; ++i) {
+            m_engine->getChamber(i)->update(dt);
+        }
+    }
+    else if (task == CylinderTask::FlowCylinderLocal) {
+        for (int i = startIdx; i < endIdx; ++i) {
+            m_engine->getChamber(i)->flowCylinderLocal(dt);
+        }
+    }
+}
+
+void PistonEngineSimulator::cylinderWorkerLoop(int workerIndex, int totalParticipants) {
+    uint64_t seenGen = 0;
+
+    while (m_workersRunning.load(std::memory_order_acquire)) {
+        if (!m_workerBatchActive.load(std::memory_order_acquire)) {
+            std::unique_lock<std::mutex> lock(m_workerMutex);
+            m_workerBatchCv.wait(lock, [this] {
+                return !m_workersRunning.load(std::memory_order_acquire) ||
+                       m_workerBatchActive.load(std::memory_order_acquire);
+            });
+            continue;
+        }
+
+        const uint64_t currentGen = m_workerTaskGen.load(std::memory_order_acquire);
+        if (currentGen != seenGen) {
+            seenGen = currentGen;
+            if (!m_workersRunning.load(std::memory_order_acquire)) {
+                break;
+            }
+
+            const CylinderTask task = m_activeCylinderTask;
+            const double dt = m_activeTaskDt;
+            const int nCyl = m_workerCylinderCount;
+
+            if (task != CylinderTask::None && nCyl > 0) {
+                const int participantIdx = workerIndex + 1;
+                const int begin = (nCyl * participantIdx) / totalParticipants;
+                const int end = (nCyl * (participantIdx + 1)) / totalParticipants;
+                executeCylinderRange(task, begin, end, dt);
+                m_workerDoneCount.fetch_add(1, std::memory_order_release);
+            }
+        }
+        else {
+#if defined(__x86_64__) || defined(_M_X64)
+            __builtin_ia32_pause();
+#else
+            std::this_thread::yield();
+#endif
+        }
+    }
+}
+
+void PistonEngineSimulator::dispatchCylinderTask(CylinderTask task, double dt) {
+    const int cylinderCount = m_engine->getCylinderCount();
+    if (m_cylinderWorkers.empty() || !m_workerBatchActive.load(std::memory_order_acquire)) {
+        executeCylinderRange(task, 0, cylinderCount, dt);
+        return;
+    }
+
+    const int workerCount = static_cast<int>(m_cylinderWorkers.size());
+    const int totalParticipants = workerCount + 1;
+
+    m_activeCylinderTask = task;
+    m_activeTaskDt = dt;
+    m_workerDoneCount.store(0, std::memory_order_relaxed);
+    m_workerTaskGen.fetch_add(1, std::memory_order_release);
+
+    const int callerEnd = cylinderCount / totalParticipants;
+    executeCylinderRange(task, 0, callerEnd, dt);
+
+    while (m_workerDoneCount.load(std::memory_order_acquire) < workerCount) {
+#if defined(__x86_64__) || defined(_M_X64)
+        __builtin_ia32_pause();
+#else
+        std::this_thread::yield();
+#endif
+    }
+}
+
+void PistonEngineSimulator::startFrame(double dt) {
+    Simulator::startFrame(dt);
+
+    if (simulationSteps() > 0 && !m_cylinderWorkers.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(m_workerMutex);
+            m_workerBatchActive.store(true, std::memory_order_release);
+        }
+        m_workerBatchCv.notify_all();
+    }
 }
 
 double PistonEngineSimulator::getAverageOutputSignal() const {
@@ -290,9 +460,8 @@ void PistonEngineSimulator::simulateStep_() {
         if (im->getIgnitionEvent(i)) {
             m_engine->getChamber(i)->ignite();
         }
-
-        m_engine->getChamber(i)->update(timestep);
     }
+    dispatchCylinderTask(CylinderTask::UpdateChamber, timestep);
 
     for (int i = 0; i < cylinderCount; ++i) {
         m_engine->getChamber(i)->resetLastTimestepExhaustFlow();
@@ -301,10 +470,20 @@ void PistonEngineSimulator::simulateStep_() {
 
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     const int intakeCount = m_engine->getIntakeCount();
+    const int turboCount = m_engine->getTurbochargerCount();
+    const int superchargerCount = m_engine->getSuperchargerCount();
     const double fluidTimestep = timestep / m_fluidSimulationSteps;
     for (int i = 0; i < m_fluidSimulationSteps; ++i) {
         for (int j = 0; j < exhaustSystemCount; ++j) {
             m_engine->getExhaustSystem(j)->process(fluidTimestep);
+        }
+
+        for (int j = 0; j < turboCount; ++j) {
+            m_engine->getTurbocharger(j)->process(fluidTimestep);
+        }
+
+        for (int j = 0; j < superchargerCount; ++j) {
+            m_engine->getSupercharger(j)->process(fluidTimestep);
         }
 
         for (int j = 0; j < intakeCount; ++j) {
@@ -313,8 +492,10 @@ void PistonEngineSimulator::simulateStep_() {
         }
 
         for (int j = 0; j < cylinderCount; ++j) {
-            m_engine->getChamber(j)->flow(fluidTimestep);
+            m_engine->getChamber(j)->flowManifolds(fluidTimestep);
         }
+
+        dispatchCylinderTask(CylinderTask::FlowCylinderLocal, fluidTimestep);
     }
 
     im->resetIgnitionEvents();
@@ -330,6 +511,8 @@ double PistonEngineSimulator::getTotalExhaustFlow() const {
 }
 
 void PistonEngineSimulator::endFrame() {
+    m_workerBatchActive.store(false, std::memory_order_release);
+
     Simulator::endFrame();
 
     if (m_engine == nullptr) {
@@ -337,13 +520,14 @@ void PistonEngineSimulator::endFrame() {
     }
 
     const double frameTimestep = simulationSteps() * getTimestep();
-    const int cylinderCount = m_engine->getCylinderCount();
     for (int i = 0; i < m_engine->getIntakeCount(); ++i) {
         m_engine->getIntake(i)->m_flowRate /= frameTimestep;
     }
 }
 
 void PistonEngineSimulator::destroy() {
+    stopCylinderWorkers();
+
     if (m_system != nullptr) m_system->reset();
 
     if (m_crankConstraints != nullptr) delete[] m_crankConstraints;
@@ -365,6 +549,8 @@ void PistonEngineSimulator::destroy() {
     m_transmission = nullptr;
     m_engine = nullptr;
     m_delayFilters = nullptr;
+
+    Simulator::destroy();
 }
 
 void PistonEngineSimulator::writeToSynthesizer() {
@@ -376,9 +562,6 @@ void PistonEngineSimulator::writeToSynthesizer() {
     const double attenuation = std::min(std::abs(filteredEngineSpeed()), 40.0) / 40.0;
     const double attenuation_3 = attenuation * attenuation * attenuation;
 
-    static double lastValveLift[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-
-    const double timestep = getTimestep();
     const int cylinderCount = m_engine->getCylinderCount();
     for (int i = 0; i < cylinderCount; ++i) {
         Piston *piston = m_engine->getPiston(i);
@@ -397,8 +580,6 @@ void PistonEngineSimulator::writeToSynthesizer() {
                 + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(1.0, 0.0)
                 + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(-1.0, 0.0));
 
-        lastValveLift[i] = head->exhaustValveLift(piston->getCylinderIndex());
-
         const double delayedExhaustPulse =
             m_delayFilters[i].fast_f(exhaustFlow);
 
@@ -407,6 +588,56 @@ void PistonEngineSimulator::writeToSynthesizer() {
             head->getSoundAttenuation(piston->getCylinderIndex())
             * (exhaustSystem->getAudioVolume() * delayedExhaustPulse / cylinderCount)
             * (1 / (exhaustLength * exhaustLength));
+    }
+
+    if (m_engine->hasForcedInduction()) {
+        Synthesizer::ForcedInductionState fiState{};
+        for (int i = 0; i < m_engine->getSuperchargerCount(); ++i) {
+            Supercharger *sc = m_engine->getSupercharger(i);
+            const double rpm = sc->getRpm();
+            const double boostPsi = std::max(0.0, units::convert(sc->getBoost(), units::psi));
+            const double bypass = sc->getBypassOpen();
+            const double throttleOpen = (sc->getIntake() != nullptr) ? sc->getIntake()->getThrottleOpenFraction() : 0.0;
+
+            // 3-lobe equivalent fundamental pitch for realistic twin-screw whine frequency
+            fiState.superchargerFreq = std::max(
+                fiState.superchargerFreq,
+                static_cast<float>((rpm / 60.0) * 3.0));
+            const double rpmFactor = std::clamp(rpm / 14000.0, 0.15, 1.15);
+            const double boostFactor = std::clamp(boostPsi / 12.0, 0.0, 1.0);
+            const double throttlePunch = std::pow(throttleOpen, 0.65);
+            const double loadFactor = std::clamp(
+                throttlePunch * (0.65 + 0.35 * rpmFactor) + boostFactor * 0.25 + (rpm / 20000.0) * 0.04,
+                0.0, 1.30);
+            fiState.superchargerAmplitude = std::max(fiState.superchargerAmplitude, static_cast<float>(loadFactor));
+            fiState.airRushAmplitude = std::max(
+                fiState.airRushAmplitude,
+                static_cast<float>(std::clamp(bypass * (boostPsi / 8.0), 0.0, 0.8)));
+        }
+
+        for (int i = 0; i < m_engine->getTurbochargerCount(); ++i) {
+            Turbocharger *turbo = m_engine->getTurbocharger(i);
+            const double rpm = turbo->getRpm();
+            const double boostPsi = std::max(0.0, units::convert(turbo->getBoost(), units::psi));
+            const double bov = turbo->getBovOpen();
+            const double wg = turbo->getWastegateOpen();
+
+            // Compressor whistle tone sweeps ~500 Hz - 5 kHz across 15k - 120k RPM
+            fiState.turboFreq = std::max(
+                fiState.turboFreq,
+                static_cast<float>(std::clamp(rpm * 0.042, 180.0, 8500.0)));
+            const double spoolNorm = std::clamp((rpm - 12000.0) / 90000.0, 0.0, 1.2);
+            const double boostFactor = std::clamp((boostPsi / 16.0) * 0.70 + spoolNorm * 0.35, 0.0, 1.25);
+            fiState.turboAmplitude = std::max(fiState.turboAmplitude, static_cast<float>(boostFactor));
+
+            const double bovFactor = std::clamp(bov * std::max(0.35, boostPsi / 8.0), 0.0, 1.6);
+            fiState.bovAmplitude = std::max(fiState.bovAmplitude, static_cast<float>(bovFactor));
+
+            const double wgRush = std::clamp(wg * (boostPsi / 18.0) * 0.35, 0.0, 0.6);
+            fiState.airRushAmplitude = std::max(fiState.airRushAmplitude, static_cast<float>(wgRush));
+        }
+
+        synthesizer().setForcedInductionState(fiState);
     }
 
     synthesizer().writeInput(m_exhaustFlowStagingBuffer);

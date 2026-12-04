@@ -137,9 +137,10 @@ public node t2jz {
     wires wires()
 
     engine engine(
-        name: "2JZ [I6]",
-        starter_torque: 200 * units.lb_ft,
-        redline: 6000 * units.rpm,
+        name: "2JZ-GTE [I6 Turbo]",
+        starter_torque: 240 * units.lb_ft,
+        starter_speed: 480 * units.rpm,
+        redline: 6800 * units.rpm,
         fuel: fuel(
             max_burning_efficiency: 1.0
         ),
@@ -220,13 +221,13 @@ public node t2jz {
     )
 
     intake intake(
-        plenum_volume: 1.0 * units.L,
-        plenum_cross_section_area: 10.0 * units.cm2,
-        intake_flow_rate: k_carb(500.0),
-        runner_flow_rate: k_carb(200.0),
-        runner_length: 40.0 * units.inch,
+        plenum_volume: 1.5 * units.L,
+        plenum_cross_section_area: 18.0 * units.cm2,
+        intake_flow_rate: k_carb(800.0),
+        runner_flow_rate: k_carb(260.0),
+        runner_length: 24.0 * units.inch,
         idle_flow_rate: k_carb(0.0),
-        idle_throttle_plate_position: 0.9965
+        idle_throttle_plate_position: 0.9975
     )
 
     exhaust_system_parameters es_params(
@@ -317,6 +318,25 @@ public node t2jz {
 
     engine.add_crankshaft(c0)
 
+    turbocharger turbo(
+        turbine_diameter: 66.0 * units.mm,
+        compressor_diameter: 68.0 * units.mm,
+        rotor_inertia: 0.0003,
+        compressor_efficiency: 0.76,
+        turbine_efficiency: 0.75,
+        turbine_flow_rate: k_carb(365.0),
+        wastegate_flow_rate: k_carb(1100.0),
+        compressor_flow_rate: k_carb(950.0),
+        max_boost: 18.0 * units.psi,
+        wastegate_gain: 2.0 * units.psi,
+        bov_threshold: 2.0 * units.psi,
+        intercooler_effectiveness: 0.82
+    )
+    turbo
+        .add_exhaust_system(exhaust0)
+        .add_exhaust_system(exhaust1)
+    engine.add_turbocharger(turbocharger: turbo, intake: intake)
+
     harmonic_cam_lobe intake_lobe(
         duration_at_50_thou: 220 * units.deg,
         gamma: 1.1,
@@ -376,8 +396,8 @@ private node supra_vehicle {
             mass: 3400 * units.lb,
             drag_coefficient: 0.4,
             cross_sectional_area: (66 * units.inch) * (50 * units.inch),
-            diff_ratio: 3.15,
-            tire_radius: 10 * units.inch,
+            diff_ratio: 3.266,
+            tire_radius: 12.75 * units.inch,
             rolling_resistance: 500 * units.N
         );
 }
@@ -385,14 +405,14 @@ private node supra_vehicle {
 private node supra_transmission {
     alias output __out:
         transmission(
-            max_clutch_torque: 500 * units.lb_ft
+            max_clutch_torque: 750 * units.lb_ft
         )
-        .add_gear(5.25)
-        .add_gear(3.36)
-        .add_gear(2.17)
-        .add_gear(1.72)
-        .add_gear(1.32)
-        .add_gear(1.0);
+        .add_gear(3.827)
+        .add_gear(2.36)
+        .add_gear(1.685)
+        .add_gear(1.312)
+        .add_gear(1.0)
+        .add_gear(0.793);
 }
 
 public node main {

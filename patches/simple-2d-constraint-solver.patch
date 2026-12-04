@@ -1,0 +1,744 @@
+diff --git a/include/constraint.h b/include/constraint.h
+index 91dd385..dd736f5 100644
+--- a/include/constraint.h
++++ b/include/constraint.h
+@@ -28,7 +28,7 @@ namespace atg_scs {
+             virtual ~Constraint();
+ 
+             virtual void calculate(Output *output, SystemState *state);
+-            __forceinline int getConstraintCount() const { return m_constraintCount; }
++            inline __attribute__((always_inline)) int getConstraintCount() const { return m_constraintCount; }
+ 
+             int m_index;
+             int m_bodyCount;
+diff --git a/include/gauss_seidel_sle_solver.h b/include/gauss_seidel_sle_solver.h
+index 6c70f8f..15e7ea8 100644
+--- a/include/gauss_seidel_sle_solver.h
++++ b/include/gauss_seidel_sle_solver.h
+@@ -3,6 +3,8 @@
+ 
+ #include "sle_solver.h"
+ 
++#include <vector>
++
+ namespace atg_scs {
+     class GaussSeidelSleSolver : public SleSolver {
+         public:
+@@ -27,6 +29,13 @@ namespace atg_scs {
+             double m_minDelta;
+ 
+         protected:
++            void buildSparseSystem(SparseMatrix<3> &J, Matrix &W);
++            double solveIterationSparse(
++                    Matrix &right,
++                    Matrix *limits,
++                    Matrix *k_next,
++                    Matrix *k);
++
+             double solveIteration(
+                     Matrix &left,
+                     Matrix &right,
+@@ -41,6 +50,21 @@ namespace atg_scs {
+ 
+             Matrix m_M;
+             SparseMatrix<3> m_reg;
++
++            std::vector<double> m_regData;
++            std::vector<int> m_bodyHead;
++            std::vector<int> m_entryRow;
++            std::vector<int> m_entryNext;
++            std::vector<int> m_rowStamp;
++            std::vector<int> m_tempCols;
++            int m_stampBase = 1;
++
++            std::vector<double> m_invDiag;
++            std::vector<int> m_rowStart;
++            std::vector<int> m_rowLowerEnd;
++            std::vector<int> m_rowEnd;
++            std::vector<int> m_nzCols;
++            std::vector<double> m_nzVals;
+     };
+ } /* namespace atg_scs */
+ 
+diff --git a/include/gaussian_elimination_sle_solver.h b/include/gaussian_elimination_sle_solver.h
+index ba5e697..5510e03 100644
+--- a/include/gaussian_elimination_sle_solver.h
++++ b/include/gaussian_elimination_sle_solver.h
+@@ -16,7 +16,7 @@ namespace atg_scs {
+                     Matrix *result,
+                     Matrix *previous);
+ 
+-            static __forceinline double fastAbs(double v) {
++            static inline __attribute__((always_inline)) double fastAbs(double v) {
+                 return (v > 0)
+                     ? v
+                     : -v;
+diff --git a/include/matrix.h b/include/matrix.h
+index 591176f..5c7a1cb 100644
+--- a/include/matrix.h
++++ b/include/matrix.h
+@@ -17,21 +17,21 @@ namespace atg_scs {
+ 
+             void set(const double *data);
+ 
+-            __forceinline void set(int column, int row, double value) {
++            inline __attribute__((always_inline)) void set(int column, int row, double value) {
+                 assert(column >= 0 && column < m_width);
+                 assert(row >= 0 && row < m_height);
+ 
+                 m_matrix[row][column] = value;
+             }
+ 
+-            __forceinline void add(int column, int row, double value) {
++            inline __attribute__((always_inline)) void add(int column, int row, double value) {
+                 assert(column >= 0 && column < m_width);
+                 assert(row >= 0 && row < m_height);
+ 
+                 m_matrix[row][column] += value;
+             }
+ 
+-            __forceinline double get(int column, int row) {
++            inline __attribute__((always_inline)) double get(int column, int row) {
+                 assert(column >= 0 && column < m_width);
+                 assert(row >= 0 && row < m_height);
+ 
+@@ -59,8 +59,10 @@ namespace atg_scs {
+             void transpose(Matrix *target);
+             int getWidth() const { return m_width; }
+             int getHeight() const { return m_height; }
++            inline double *rawData() { return m_data; }
++            inline const double *rawData() const { return m_data; }
+ 
+-            __forceinline void fastRowSwap(int a, int b) {
++            inline __attribute__((always_inline)) void fastRowSwap(int a, int b) {
+                 double *temp = m_matrix[a];
+                 m_matrix[a] = m_matrix[b];
+                 m_matrix[b] = temp;
+diff --git a/include/optimized_nsv_rigid_body_system.h b/include/optimized_nsv_rigid_body_system.h
+index 8b48543..80a0ca5 100644
+--- a/include/optimized_nsv_rigid_body_system.h
++++ b/include/optimized_nsv_rigid_body_system.h
+@@ -27,6 +27,7 @@ namespace atg_scs {
+         protected:
+             NsvOdeSolver m_odeSolver;
+             SleSolver *m_sleSolver;
++            int m_profilingTick = 0;
+ 
+         protected:
+             struct IntermediateValues {
+diff --git a/include/sparse_matrix.h b/include/sparse_matrix.h
+index c8875c6..0125e95 100644
+--- a/include/sparse_matrix.h
++++ b/include/sparse_matrix.h
+@@ -261,8 +261,11 @@ namespace atg_scs {
+                 }
+             }
+ 
+-            __forceinline int getWidth() const { return m_width; }
+-            __forceinline int getHeight() const { return m_height; }
++            inline __attribute__((always_inline)) int getWidth() const { return m_width; }
++            inline __attribute__((always_inline)) int getHeight() const { return m_height; }
++            inline const double *rawData() const { return m_data; }
++            inline const double *const *rawRows() const { return m_matrix; }
++            inline const uint8_t *rawBlocks() const { return m_blockData; }
+ 
+         protected:
+             double **m_matrix;
+diff --git a/src/gauss_seidel_sle_solver.cpp b/src/gauss_seidel_sle_solver.cpp
+index 40f9f34..336286d 100644
+--- a/src/gauss_seidel_sle_solver.cpp
++++ b/src/gauss_seidel_sle_solver.cpp
+@@ -1,5 +1,6 @@
+ #include "../include/gauss_seidel_sle_solver.h"
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <assert.h>
+ 
+@@ -17,6 +18,215 @@ atg_scs::GaussSeidelSleSolver::~GaussSeidelSleSolver() {
+     m_reg.destroy();
+ }
+ 
++void atg_scs::GaussSeidelSleSolver::buildSparseSystem(SparseMatrix<3> &J, Matrix &W) {
++    const int n = J.getHeight();
++    const int widthBlocks = J.getWidth() / 3;
++    const double * __restrict__ wPtr = W.rawData();
++    const double *const * __restrict__ jRows = J.rawRows();
++    const uint8_t * __restrict__ jBlocks = J.rawBlocks();
++
++    m_regData.resize(static_cast<size_t>(n) * 6);
++    if (static_cast<int>(m_bodyHead.size()) < widthBlocks) {
++        m_bodyHead.assign(static_cast<size_t>(widthBlocks), -1);
++    }
++    else {
++        std::fill_n(m_bodyHead.data(), widthBlocks, -1);
++    }
++
++    const int maxEntries = n * 2;
++    if (static_cast<int>(m_entryRow.size()) < maxEntries) {
++        m_entryRow.resize(static_cast<size_t>(maxEntries));
++        m_entryNext.resize(static_cast<size_t>(maxEntries));
++    }
++    if (static_cast<int>(m_rowStamp.size()) < n) {
++        m_rowStamp.assign(static_cast<size_t>(n), 0);
++        m_stampBase = 1;
++    }
++    else if (m_stampBase + n >= 1000000000) {
++        std::fill(m_rowStamp.begin(), m_rowStamp.end(), 0);
++        m_stampBase = 1;
++    }
++
++    // Scale J by W (= M_inv) into contiguous m_regData and bin rows by body block
++    for (int i = 0; i < n; ++i) {
++        const double * __restrict__ jRow = jRows[i];
++        double * __restrict__ rRow = &m_regData[static_cast<size_t>(i) * 6];
++        for (int k = 0; k < 2; ++k) {
++            const uint8_t b = jBlocks[i * 2 + k];
++            if (b == 0xFF) continue;
++
++            const int wOff = static_cast<int>(b) * 3;
++            const int lOff = k * 3;
++            rRow[lOff + 0] = wPtr[wOff + 0] * jRow[lOff + 0];
++            rRow[lOff + 1] = wPtr[wOff + 1] * jRow[lOff + 1];
++            rRow[lOff + 2] = wPtr[wOff + 2] * jRow[lOff + 2];
++
++            const int eIdx = i * 2 + k;
++            m_entryRow[eIdx] = i;
++            m_entryNext[eIdx] = m_bodyHead[b];
++            m_bodyHead[b] = eIdx;
++        }
++    }
++
++    m_invDiag.resize(static_cast<size_t>(n));
++    m_rowStart.resize(static_cast<size_t>(n));
++    m_rowLowerEnd.resize(static_cast<size_t>(n));
++    m_rowEnd.resize(static_cast<size_t>(n));
++    m_nzCols.clear();
++    m_nzVals.clear();
++
++    for (int i = 0; i < n; ++i) {
++        const int tag = m_stampBase + i;
++        m_tempCols.clear();
++
++        for (int k = 0; k < 2; ++k) {
++            const uint8_t b = jBlocks[i * 2 + k];
++            if (b == 0xFF) continue;
++
++            for (int e = m_bodyHead[b]; e != -1; e = m_entryNext[e]) {
++                const int j = m_entryRow[e];
++                if (m_rowStamp[j] != tag) {
++                    m_rowStamp[j] = tag;
++                    m_tempCols.push_back(j);
++                }
++            }
++        }
++
++        // Small per-row adjacency (~3-14 entries): insertion sort ascending
++        const int colCount = static_cast<int>(m_tempCols.size());
++        for (int a = 1; a < colCount; ++a) {
++            const int key = m_tempCols[a];
++            int c = a - 1;
++            while (c >= 0 && m_tempCols[c] > key) {
++                m_tempCols[c + 1] = m_tempCols[c];
++                --c;
++            }
++            m_tempCols[c + 1] = key;
++        }
++
++        const double * __restrict__ rRow = &m_regData[static_cast<size_t>(i) * 6];
++        const uint8_t bi0 = jBlocks[i * 2 + 0];
++        const uint8_t bi1 = jBlocks[i * 2 + 1];
++
++        const int start = static_cast<int>(m_nzCols.size());
++        m_rowStart[i] = start;
++        int lowerEnd = start;
++        double diag = 0.0;
++
++        for (int a = 0; a < colCount; ++a) {
++            const int j = m_tempCols[a];
++            const double * __restrict__ jRow = jRows[j];
++            const uint8_t bj0 = jBlocks[j * 2 + 0];
++            const uint8_t bj1 = jBlocks[j * 2 + 1];
++
++            double dot = 0.0;
++            if (bi0 != 0xFF) {
++                if (bi0 == bj0) {
++                    dot += rRow[0] * jRow[0] + rRow[1] * jRow[1] + rRow[2] * jRow[2];
++                }
++                if (bi0 == bj1) {
++                    dot += rRow[0] * jRow[3] + rRow[1] * jRow[4] + rRow[2] * jRow[5];
++                }
++            }
++            if (bi1 != 0xFF) {
++                if (bi1 == bj0) {
++                    dot += rRow[3] * jRow[0] + rRow[4] * jRow[1] + rRow[5] * jRow[2];
++                }
++                if (bi1 == bj1) {
++                    dot += rRow[3] * jRow[3] + rRow[4] * jRow[4] + rRow[5] * jRow[5];
++                }
++            }
++
++            if (j == i) {
++                diag = dot;
++            }
++            else if (dot != 0.0) {
++                m_nzCols.push_back(j);
++                m_nzVals.push_back(dot);
++                if (j < i) {
++                    lowerEnd = static_cast<int>(m_nzCols.size());
++                }
++            }
++        }
++
++        m_invDiag[i] = 1.0 / diag;
++        m_rowLowerEnd[i] = lowerEnd;
++        m_rowEnd[i] = static_cast<int>(m_nzCols.size());
++    }
++
++    m_stampBase += n;
++}
++
++double atg_scs::GaussSeidelSleSolver::solveIterationSparse(
++        Matrix &right,
++        Matrix *limits,
++        Matrix *k_next,
++        Matrix *k)
++{
++    double maxDifference = 0.0;
++    const int n = k->getHeight();
++
++    double * __restrict__ kNextPtr = k_next->rawData();
++    const double * __restrict__ kPtr = k->rawData();
++    const double * __restrict__ rPtr = right.rawData();
++    const double * __restrict__ limPtr = (limits != nullptr) ? limits->rawData() : nullptr;
++    const int * __restrict__ rowStart = m_rowStart.data();
++    const int * __restrict__ rowLowerEnd = m_rowLowerEnd.data();
++    const int * __restrict__ rowEnd = m_rowEnd.data();
++    const int * __restrict__ nzCols = m_nzCols.data();
++    const double * __restrict__ nzVals = m_nzVals.data();
++    const double * __restrict__ invDiag = m_invDiag.data();
++
++    const bool aliased = (kNextPtr == kPtr);
++    for (int i = 0; i < n; ++i) {
++        double s = 0.0;
++        const int start = rowStart[i];
++        const int end = rowEnd[i];
++        if (aliased) {
++            for (int p = start; p < end; ++p) {
++                s += nzVals[p] * kNextPtr[nzCols[p]];
++            }
++        }
++        else {
++            const int lowerEnd = rowLowerEnd[i];
++            for (int p = start; p < lowerEnd; ++p) {
++                s += nzVals[p] * kNextPtr[nzCols[p]];
++            }
++            for (int p = lowerEnd; p < end; ++p) {
++                s += nzVals[p] * kPtr[nzCols[p]];
++            }
++        }
++
++        const double k_next_i = invDiag[i] * (rPtr[i] - s);
++        const double prev_k = kPtr[i];
++
++        if (limPtr != nullptr) {
++            const double limitMin = limPtr[i * 2 + 0];
++            const double limitMax = limPtr[i * 2 + 1];
++            const double x = std::fmax(limitMin, std::fmin(limitMax, k_next_i));
++
++            const double min_k = std::fmax(1E-3, std::abs(prev_k));
++            const double delta = std::abs(x - prev_k) / min_k;
++            if (delta > maxDifference) {
++                maxDifference = delta;
++            }
++
++            kNextPtr[i] = x;
++        }
++        else {
++            const double min_k = std::fmax(1E-3, prev_k);
++            const double delta = (std::abs(k_next_i) - min_k) / min_k;
++            if (delta > maxDifference) {
++                maxDifference = delta;
++            }
++
++            kNextPtr[i] = k_next_i;
++        }
++    }
++
++    return maxDifference;
++}
++
+ bool atg_scs::GaussSeidelSleSolver::solve(
+         SparseMatrix<3> &J,
+         Matrix &W,
+@@ -28,17 +238,16 @@ bool atg_scs::GaussSeidelSleSolver::solve(
+     
+     result->resize(1, n);
+ 
+-    if (previous != nullptr && previous->getHeight() == n) {
++    if (previous != nullptr && previous->getHeight() == n && previous != result) {
+         result->set(previous);
+     }
+ 
+-    J.rightScale(W, &m_reg);
+-    m_reg.multiplyTranspose(J, &m_M);
++    buildSparseSystem(J, W);
+ 
+     for (int i = 0; i < m_maxIterations; ++i) {
+-        const double maxDelta = solveIteration(
+-                m_M,
++        const double maxDelta = solveIterationSparse(
+                 right,
++                nullptr,
+                 result,
+                 result);
+ 
+@@ -63,18 +272,16 @@ bool atg_scs::GaussSeidelSleSolver::solveWithLimits(
+         result->initialize(1, n);
+     }
+ 
+-    if (previous != nullptr && previous->getHeight() == n) {
++    if (previous != nullptr && previous->getHeight() == n && previous != result) {
+         result->set(previous);
+     }
+ 
+-    J.rightScale(W, &m_reg);
+-    m_reg.multiplyTranspose(J, &m_M);
++    buildSparseSystem(J, W);
+ 
+     for (int i = 0; i < m_maxIterations; ++i) {
+-        const double maxDelta = solveIteration(
+-            m_M,
++        const double maxDelta = solveIterationSparse(
+             right,
+-            limits,
++            &limits,
+             result,
+             result);
+ 
+diff --git a/src/matrix.cpp b/src/matrix.cpp
+index 27de101..d18082f 100644
+--- a/src/matrix.cpp
++++ b/src/matrix.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <assert.h>
++#include <cstring>
+ 
+ atg_scs::Matrix::Matrix() {
+     m_matrix = nullptr;
+diff --git a/src/optimized_nsv_rigid_body_system.cpp b/src/optimized_nsv_rigid_body_system.cpp
+index 7f59b08..724b895 100644
+--- a/src/optimized_nsv_rigid_body_system.cpp
++++ b/src/optimized_nsv_rigid_body_system.cpp
+@@ -34,6 +34,7 @@ void atg_scs::OptimizedNsvRigidBodySystem::initialize(SleSolver *sleSolver) {
+ }
+ 
+ void atg_scs::OptimizedNsvRigidBodySystem::process(double dt, int steps) {
++    const bool sampleProfile = ((m_profilingTick++ & 63) == 0);
+     long long
+         odeSolveTime = 0,
+         constraintSolveTime = 0,
+@@ -49,24 +50,30 @@ void atg_scs::OptimizedNsvRigidBodySystem::process(double dt, int steps) {
+         while (true) {
+             const bool done = m_odeSolver.step(&m_state);
+ 
+-            long long evalTime = 0, solveTime = 0;
++            if (sampleProfile) {
++                long long evalTime = 0, solveTime = 0;
++                auto s0 = std::chrono::steady_clock::now();
++                processForces();
++                auto s1 = std::chrono::steady_clock::now();
+ 
+-            auto s0 = std::chrono::steady_clock::now();
+-            processForces();
+-            auto s1 = std::chrono::steady_clock::now();
++                processConstraints(dt / steps, &evalTime, &solveTime);
+ 
+-            processConstraints(dt / steps, &evalTime, &solveTime);
++                auto s2 = std::chrono::steady_clock::now();
++                m_odeSolver.solve(&m_state);
++                auto s3 = std::chrono::steady_clock::now();
+ 
+-            auto s2 = std::chrono::steady_clock::now();
+-            m_odeSolver.solve(&m_state);
+-            auto s3 = std::chrono::steady_clock::now();
+-
+-            constraintSolveTime += solveTime;
+-            constraintEvalTime += evalTime;
+-            odeSolveTime +=
+-                std::chrono::duration_cast<std::chrono::microseconds>(s3 - s2).count();
+-            forceEvalTime +=
+-                std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0).count();
++                constraintSolveTime += solveTime;
++                constraintEvalTime += evalTime;
++                odeSolveTime +=
++                    std::chrono::duration_cast<std::chrono::microseconds>(s3 - s2).count();
++                forceEvalTime +=
++                    std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0).count();
++            }
++            else {
++                processForces();
++                processConstraints(dt / steps, nullptr, nullptr);
++                m_odeSolver.solve(&m_state);
++            }
+ 
+             if (done) break;
+         }
+@@ -76,11 +83,13 @@ void atg_scs::OptimizedNsvRigidBodySystem::process(double dt, int steps) {
+ 
+     propagateResults();
+ 
+-    m_odeSolveMicroseconds[m_frameIndex] = odeSolveTime;
+-    m_constraintSolveMicroseconds[m_frameIndex] = constraintSolveTime;
+-    m_forceEvalMicroseconds[m_frameIndex] = forceEvalTime;
+-    m_constraintEvalMicroseconds[m_frameIndex] = constraintEvalTime;
+-    m_frameIndex = (m_frameIndex + 1) % ProfilingSamples;
++    if (sampleProfile) {
++        m_odeSolveMicroseconds[m_frameIndex] = odeSolveTime;
++        m_constraintSolveMicroseconds[m_frameIndex] = constraintSolveTime;
++        m_forceEvalMicroseconds[m_frameIndex] = forceEvalTime;
++        m_constraintEvalMicroseconds[m_frameIndex] = constraintEvalTime;
++        m_frameIndex = (m_frameIndex + 1) % ProfilingSamples;
++    }
+ }
+ 
+ void atg_scs::OptimizedNsvRigidBodySystem::propagateResults() {
+@@ -115,82 +124,94 @@ void atg_scs::OptimizedNsvRigidBodySystem::processConstraints(
+         long long *evalTime,
+         long long *solveTime)
+ {
+-    *evalTime = -1;
+-    *solveTime = -1;
+-
+-    auto s0 = std::chrono::steady_clock::now();
++    const bool trackTime = (evalTime != nullptr && solveTime != nullptr);
++    std::chrono::steady_clock::time_point s0, s1, s2, s3;
++    if (trackTime) {
++        *evalTime = -1;
++        *solveTime = -1;
++        s0 = std::chrono::steady_clock::now();
++    }
+ 
+     const int n = getRigidBodyCount();
+     const int m_f = getFullConstraintCount();
+     const int m = getConstraintCount();
+ 
+     m_iv.J_sparse.initialize(3 * n, m_f);
+-    m_iv.v_bias.initialize(1, m_f);
+-    m_iv.C.initialize(1, m_f);
+-    m_iv.limits.initialize(2, m_f);
++    m_iv.v_bias.resize(1, m_f);
++    m_iv.C.resize(1, m_f);
++    m_iv.limits.resize(2, m_f);
++    m_iv.q_dot_prime.resize(1, 3 * n);
++    m_iv.right.resize(1, m_f);
++
++    double * __restrict__ vBiasPtr = m_iv.v_bias.rawData();
++    double * __restrict__ cPtr = m_iv.C.rawData();
++    double * __restrict__ limitsPtr = m_iv.limits.rawData();
+ 
+     Constraint::Output constraintOutput;
+     for (int j = 0, j_f = 0; j < m; ++j) {
+-        m_constraints[j]->calculate(&constraintOutput, &m_state);
++        Constraint *constraint = m_constraints[j];
++        constraint->calculate(&constraintOutput, &m_state);
+ 
+-        const int n_f = m_constraints[j]->getConstraintCount();
++        const int n_f = constraint->getConstraintCount();
++        const int bodyCount = constraint->m_bodyCount;
+         for (int k = 0; k < n_f; ++k, ++j_f) {
+-            for (int i = 0; i < m_constraints[j]->m_bodyCount; ++i) {
+-                const int index = m_constraints[j]->m_bodies[i]->index;
+-
++            for (int b = 0; b < bodyCount; ++b) {
++                const int index = constraint->m_bodies[b]->index;
+                 if (index == -1) continue;
+ 
+-                m_iv.J_sparse.setBlock(j_f, i, index);
++                m_iv.J_sparse.setBlock(j_f, b, index);
++                m_iv.J_sparse.set(j_f, b, 0, constraintOutput.J[k][b * 3 + 0]);
++                m_iv.J_sparse.set(j_f, b, 1, constraintOutput.J[k][b * 3 + 1]);
++                m_iv.J_sparse.set(j_f, b, 2, constraintOutput.J[k][b * 3 + 2]);
+             }
+ 
+-            for (int i = 0; i < m_constraints[j]->m_bodyCount * 3; ++i) {
+-                const int index = m_constraints[j]->m_bodies[i / 3]->index;
+-
+-                if (index == -1) continue;
+-
+-                m_iv.J_sparse.set(j_f, i / 3, i % 3,
+-                        constraintOutput.J[k][i]);
+-            }
+-
+-            m_iv.v_bias.set(0, j_f, constraintOutput.v_bias[k]);
+-            m_iv.C.set(0, j_f, constraintOutput.C[k]);
+-            m_iv.limits.set(0, j_f, constraintOutput.limits[k][0] * dt);
+-            m_iv.limits.set(1, j_f, constraintOutput.limits[k][1] * dt);
++            vBiasPtr[j_f] = constraintOutput.v_bias[k];
++            cPtr[j_f] = constraintOutput.C[k];
++            limitsPtr[j_f * 2 + 0] = constraintOutput.limits[k][0] * dt;
++            limitsPtr[j_f * 2 + 1] = constraintOutput.limits[k][1] * dt;
+         }
+     }
+ 
+-    m_iv.q_dot.resize(1, n * 3);
++    const double * __restrict__ mInvPtr = m_iv.M_inv.rawData();
++    double * __restrict__ qDotPrimePtr = m_iv.q_dot_prime.rawData();
+     for (int i = 0; i < n; ++i) {
+-        m_iv.q_dot.set(0, i * 3 + 0, m_state.v_x[i]);
+-        m_iv.q_dot.set(0, i * 3 + 1, m_state.v_y[i]);
+-        m_iv.q_dot.set(0, i * 3 + 2, m_state.v_theta[i]);
+-    }
++        const double invM = mInvPtr[i * 3 + 0];
++        const double invI = mInvPtr[i * 3 + 2];
+ 
+-    m_iv.F_ext.initialize(1, 3 * n, 0.0);
+-    for (int i = 0; i < n; ++i) {
+-        m_iv.F_ext.set(0, i * 3 + 0, m_state.f_x[i]);
+-        m_iv.F_ext.set(0, i * 3 + 1, m_state.f_y[i]);
+-        m_iv.F_ext.set(0, i * 3 + 2, m_state.t[i]);
++        qDotPrimePtr[i * 3 + 0] = m_state.v_x[i] + m_state.f_x[i] * dt * invM;
++        qDotPrimePtr[i * 3 + 1] = m_state.v_y[i] + m_state.f_y[i] * dt * invM;
++        qDotPrimePtr[i * 3 + 2] = m_state.v_theta[i] + m_state.t[i] * dt * invI;
++
++        m_state.a_x[i] = m_state.f_x[i];
++        m_state.a_y[i] = m_state.f_y[i];
++        m_state.a_theta[i] = m_state.t[i];
+     }
+ 
+-    // Calculate q_dot_prime
+-    //  q_dot_prime = q_dot + M_inv * F_ext * dt
+-    m_iv.F_ext.scale(dt, &m_iv.reg0);
+-    m_iv.reg0.leftScale(m_iv.M_inv, &m_iv.reg1);
+-    m_iv.reg1.add(m_iv.q_dot, &m_iv.q_dot_prime);
++    const double biasScale = m_biasFactor / dt;
++    const double *const * __restrict__ jRows = m_iv.J_sparse.rawRows();
++    const uint8_t * __restrict__ jBlocks = m_iv.J_sparse.rawBlocks();
++    double * __restrict__ rightPtr = m_iv.right.rawData();
+ 
+-    // Calculate b_err
+-    //  b_err = (bias_factor / dt) * C
+-    m_iv.C.scale(m_biasFactor / dt, &m_iv.b_err);
++    for (int i = 0; i < m_f; ++i) {
++        const double * __restrict__ jRow = jRows[i];
++        double v = 0.0;
++        for (int k = 0; k < 2; ++k) {
++            const uint8_t block = jBlocks[i * 2 + k];
++            if (block == 0xFF) continue;
++
++            const int qOff = static_cast<int>(block) * 3;
++            const int jOff = k * 3;
++            v += jRow[jOff + 0] * qDotPrimePtr[qOff + 0]
++               + jRow[jOff + 1] * qDotPrimePtr[qOff + 1]
++               + jRow[jOff + 2] * qDotPrimePtr[qOff + 2];
++        }
+ 
+-    // Calculate right side of linear equation
+-    //  -(J * q_dot_prime + v_bias + b_err)
+-    m_iv.J_sparse.multiply(m_iv.q_dot_prime, &m_iv.reg0);
+-    m_iv.reg0.add(m_iv.v_bias, &m_iv.reg1);
+-    m_iv.reg1.add(m_iv.b_err, &m_iv.reg0);
+-    m_iv.reg0.negate(&m_iv.right);
++        rightPtr[i] = -(v + vBiasPtr[i] + biasScale * cPtr[i]);
++    }
+ 
+-    auto s1 = std::chrono::steady_clock::now();
++    if (trackTime) {
++        s1 = std::chrono::steady_clock::now();
++    }
+ 
+     bool solvable = false;
+     if (!m_sleSolver->supportsLimits()) {
+@@ -215,58 +236,50 @@ void atg_scs::OptimizedNsvRigidBodySystem::processConstraints(
+ 
+     assert(solvable);
+ 
+-    auto s2 = std::chrono::steady_clock::now();
+-
+-    // Constraint force derivation
+-    //  R = J_T * lambda_scale
+-    //  => transpose(J) * transpose(transpose(lambda_scale)) = R
+-    //  => transpose(lambda_scale * J) = R
+-    //  => transpose(J.leftScale(lambda_scale)) = R
+-
+-    m_iv.lambda.scale(1 / dt, &m_iv.reg0);
+-    m_iv.J_sparse.leftScale(m_iv.reg0, &m_iv.sreg0);
+-
+-    for (int i = 0; i < m_f; ++i) {
+-        for (int j = 0; j < 2; ++j) {
+-            m_state.r_x[i * 2 + j] = m_iv.sreg0.get(i, j, 0);
+-            m_state.r_y[i * 2 + j] = m_iv.sreg0.get(i, j, 1);
+-            m_state.r_t[i * 2 + j] = m_iv.sreg0.get(i, j, 2);
+-        }
++    if (trackTime) {
++        s2 = std::chrono::steady_clock::now();
+     }
+ 
+-    for (int i = 0; i < n; ++i) {
+-        m_state.a_x[i] = m_iv.F_ext.get(0, i * 3 + 0);
+-        m_state.a_y[i] = m_iv.F_ext.get(0, i * 3 + 1);
+-        m_state.a_theta[i] = m_iv.F_ext.get(0, i * 3 + 2);
+-    }
+-
+-    for (int i = 0, j_f = 0; i < m; ++i) {
+-        Constraint *constraint = m_constraints[i];
++    // Fused constraint force derivation & body force accumulation:
++    //  r = (lambda / dt) * J, and a_i += sum(r)
++    const double invDt = 1.0 / dt;
++    const double * __restrict__ lambdaPtr = m_iv.lambda.rawData();
+ 
+-        const int n_f = constraint->getConstraintCount();
+-        for (int j = 0; j < n_f; ++j, ++j_f) {
+-            for (int k = 0; k < constraint->m_bodyCount; ++k) {
+-                const int body = constraint->m_bodies[k]->index;
+-                m_state.a_x[body] += m_state.r_x[j_f * 2 + k];
+-                m_state.a_y[body] += m_state.r_y[j_f * 2 + k];
+-                m_state.a_theta[body] += m_state.r_t[j_f * 2 + k];
++    for (int i = 0; i < m_f; ++i) {
++        const double s = lambdaPtr[i] * invDt;
++        const double * __restrict__ jRow = jRows[i];
++        for (int b = 0; b < 2; ++b) {
++            const double rx = jRow[b * 3 + 0] * s;
++            const double ry = jRow[b * 3 + 1] * s;
++            const double rt = jRow[b * 3 + 2] * s;
++
++            m_state.r_x[i * 2 + b] = rx;
++            m_state.r_y[i * 2 + b] = ry;
++            m_state.r_t[i * 2 + b] = rt;
++
++            const uint8_t body = jBlocks[i * 2 + b];
++            if (body != 0xFF) {
++                m_state.a_x[body] += rx;
++                m_state.a_y[body] += ry;
++                m_state.a_theta[body] += rt;
+             }
+         }
+     }
+ 
+     for (int i = 0; i < n; ++i) {
+-        const double invMass = m_iv.M_inv.get(0, i * 3 + 0);
+-        const double invInertia = m_iv.M_inv.get(0, i * 3 + 2);
++        const double invMass = mInvPtr[i * 3 + 0];
++        const double invInertia = mInvPtr[i * 3 + 2];
+ 
+         m_state.a_x[i] *= invMass;
+         m_state.a_y[i] *= invMass;
+         m_state.a_theta[i] *= invInertia;
+     }
+ 
+-    auto s3 = std::chrono::steady_clock::now();
+-
+-    *evalTime =
+-        std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0 + s3 - s2).count();
+-    *solveTime =
+-        std::chrono::duration_cast<std::chrono::microseconds>(s2 - s1).count();
++    if (trackTime) {
++        s3 = std::chrono::steady_clock::now();
++        *evalTime =
++            std::chrono::duration_cast<std::chrono::microseconds>(s1 - s0 + s3 - s2).count();
++        *solveTime =
++            std::chrono::duration_cast<std::chrono::microseconds>(s2 - s1).count();
++    }
+ }

@@ -3,6 +3,7 @@
 #include "../include/engine_sim_application.h"
 #include "../include/ui_utilities.h"
 
+#include <climits>
 #include <sstream>
 #include <iomanip>
 
@@ -211,10 +212,24 @@ void LoadSimulationCluster::drawCurrentGear(const Bounds &bounds) {
         : -1;
     std::stringstream ss;
     
-    if (gear != -1) ss << (gear + 1);
-    else ss << "N";
+    const bool cvt = (getTransmission() != nullptr && getTransmission()->isCvt());
+    if (gear != -1) {
+        if (cvt) {
+            if (getTransmission()->isCvtStepActive()) {
+                ss << "D" << (getTransmission()->getCvtStep() + 1);
+            }
+            else {
+                ss << "D";
+            }
+        }
+        else ss << (gear + 1);
+    }
+    else {
+        ss << "N";
+    }
 
-    drawCenteredText(ss.str(), body, 64.0f, Bounds::center);
+    const float fontSize = (ss.str().size() > 1) ? 50.0f : 64.0f;
+    drawCenteredText(ss.str(), body, fontSize, Bounds::center);
 }
 
 void LoadSimulationCluster::drawClutchPressureGauge(const Bounds &bounds) {

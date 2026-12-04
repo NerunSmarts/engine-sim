@@ -1,4 +1,4 @@
-﻿/*****************************************************************************
+/*****************************************************************************
 *
 * File			: Discord.h
 * Author		: SanGawku
@@ -15,7 +15,9 @@
 
 #include <string>
 #include "discord_rpc.h"
+#ifdef _WIN32
 #pragma comment(lib, "discord-rpc.lib")
+#endif
 
 class CDiscord
 {

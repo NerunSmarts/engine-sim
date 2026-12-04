@@ -25,17 +25,19 @@ namespace es_script {
         static const piranha::ChannelType VehicleChannel;
         static const piranha::ChannelType TransmissionChannel;
         static const piranha::ChannelType ThrottleChannel;
+        static const piranha::ChannelType SuperchargerChannel;
+        static const piranha::ChannelType TurbochargerChannel;
     };
 
     template <typename Type>
-    extern inline const piranha::ChannelType *LookupChannelType() {
-        static_assert(false, "Invalid type lookup");
+    inline const piranha::ChannelType *LookupChannelType() {
+        static_assert(sizeof(Type) == 0, "Invalid type lookup");
         return nullptr;
     }
 
 #define ASSIGN_CHANNEL_TYPE(type, channel) \
     class type; \
-    template <> extern inline const piranha::ChannelType *LookupChannelType<type>() { \
+    template <> inline const piranha::ChannelType *LookupChannelType<type>() { \
         return &ObjectChannel::channel; \
     }
 
@@ -59,6 +61,8 @@ namespace es_script {
     ASSIGN_CHANNEL_TYPE(VehicleNode, VehicleChannel);
     ASSIGN_CHANNEL_TYPE(TransmissionNode, VehicleChannel);
     ASSIGN_CHANNEL_TYPE(ThrottleNode, ThrottleChannel);
+    ASSIGN_CHANNEL_TYPE(SuperchargerNode, SuperchargerChannel);
+    ASSIGN_CHANNEL_TYPE(TurbochargerNode, TurbochargerChannel);
 
 } /* namespace es_script */
 

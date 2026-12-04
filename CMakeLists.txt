@@ -12,9 +12,9 @@ if (PIRANHA_ENABLED)
     add_compile_definitions(ATG_ENGINE_SIM_PIRANHA_ENABLED)
 endif (PIRANHA_ENABLED)
 
-if (DISCORD_ENABLED)
+if (DISCORD_ENABLED AND WIN32)
     add_compile_definitions(ATG_ENGINE_SIM_DISCORD_ENABLED)
-endif (DISCORD_ENABLED)
+endif ()
 
 # Enable group projects in folders
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -23,6 +23,31 @@ set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER "cmake")
 project(engine-sim)
 
 set(CMAKE_CXX_STANDARD 17)
+
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_options(-O3 -march=native -fno-math-errno -ffp-contract=fast)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT ipo_supported)
+    if (ipo_supported)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif ()
+endif ()
+
+find_package(PkgConfig QUIET)
+if (PkgConfig_FOUND)
+    pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+    set(ENGINE_SIM_SDL2_TARGET PkgConfig::SDL2)
+else()
+    find_package(SDL2 REQUIRED)
+    if (TARGET SDL2::SDL2)
+        set(ENGINE_SIM_SDL2_TARGET SDL2::SDL2)
+    elseif (TARGET SDL2::SDL2main)
+        set(ENGINE_SIM_SDL2_TARGET SDL2::SDL2main SDL2::SDL2)
+    else()
+        set(ENGINE_SIM_SDL2_TARGET ${SDL2_LIBRARIES})
+        set(ENGINE_SIM_SDL2_INCLUDE_DIRS ${SDL2_INCLUDE_DIRS})
+    endif()
+endif()
 
 # ========================================================
 # GTEST
@@ -62,6 +87,7 @@ add_library(engine-sim STATIC
     src/exhaust_system.cpp
     src/feedback_comb_filter.cpp
     src/filter.cpp
+    src/forced_induction.cpp
     src/fuel.cpp
     src/function.cpp
     src/gas_system.cpp
@@ -106,6 +132,7 @@ add_library(engine-sim STATIC
     include/exhaust_system.h
     include/feedback_comb_filter.h
     include/filter.h
+    include/forced_induction.h
     include/fuel.h
     include/function.h
     include/gas_system.h
@@ -177,7 +204,9 @@ if (PIRANHA_ENABLED)
         scripting/include/piston_node.h
         scripting/include/rod_journal_node.h
         scripting/include/standard_valvetrain_node.h
+        scripting/include/supercharger_node.h
         scripting/include/transmission_node.h
+        scripting/include/turbocharger_node.h
         scripting/include/valvetrain_node.h
         scripting/include/vtec_valvetrain_node.h
 		scripting/include/vehicle_node.h
@@ -187,11 +216,13 @@ if (PIRANHA_ENABLED)
         PUBLIC dependencies/submodules)
 
     target_link_libraries(engine-sim-script-interpreter
+        PUBLIC
+        engine-sim
         csv-io
         piranha)
 endif (PIRANHA_ENABLED)
 
-if (DISCORD_ENABLED)
+if (DISCORD_ENABLED AND WIN32)
     add_library(discord STATIC
         # Source files
         dependencies/discord/Discord.cpp
@@ -201,7 +232,7 @@ if (DISCORD_ENABLED)
         dependencies/discord/discord_register.h
         dependencies/discord/discord_rpc.h
     )
-endif (DISCORD_ENABLED)
+endif ()
 
 add_executable(engine-sim-app WIN32
     # Source files
@@ -278,6 +309,14 @@ target_link_libraries(engine-sim-app
     engine-sim
 )
 
+if (DEFINED ENGINE_SIM_SDL2_INCLUDE_DIRS)
+    target_include_directories(engine-sim-app PRIVATE ${ENGINE_SIM_SDL2_INCLUDE_DIRS})
+endif()
+
+target_link_libraries(engine-sim-app
+    ${ENGINE_SIM_SDL2_TARGET}
+)
+
 if (DTV)
     target_link_libraries(engine-sim-app
         direct-to-video)
@@ -288,13 +327,13 @@ if (PIRANHA_ENABLED)
         engine-sim-script-interpreter)
 endif (PIRANHA_ENABLED)
 
-if (DISCORD_ENABLED)
+if (DISCORD_ENABLED AND WIN32)
     add_library(discord-rpc STATIC IMPORTED)
     set_property(TARGET discord-rpc PROPERTY IMPORTED_LOCATION ${PROJECT_SOURCE_DIR}/dependencies/discord/lib/discord-rpc.lib)
     target_link_libraries(engine-sim-app
     	discord
 	discord-rpc)
-endif (DISCORD_ENABLED)
+endif ()
 
 target_include_directories(engine-sim-app
     PUBLIC dependencies/submodules)
@@ -310,12 +349,18 @@ add_executable(engine-sim-test
     test/gas_system_tests.cpp
     test/function_test.cpp
     test/synthesizer_tests.cpp
+    test/linux_port_tests.cpp
 )
 
 target_link_libraries(engine-sim-test
     gtest_main
     engine-sim
 )
+
+if (PIRANHA_ENABLED)
+    target_link_libraries(engine-sim-test
+        engine-sim-script-interpreter)
+endif (PIRANHA_ENABLED)
 
 include(GoogleTest)
 gtest_discover_tests(engine-sim-test)

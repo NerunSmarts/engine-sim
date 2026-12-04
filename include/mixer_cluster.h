@@ -34,7 +34,10 @@ class MixerCluster : public UiElement {
             *m_highFreqFilterGauge,
             *m_levelerGauge,
             *m_noise0Gauge,
-            *m_noise1Gauge;
+            *m_noise1Gauge,
+            *m_forcedInductionGauge,
+            *m_scHighFreqGauge;
+        int m_lastMouseWheel = 0;
 };
 
 #endif /* ATG_ENGINE_SIM_MIXER_CLUSTER_H */

@@ -12,6 +12,7 @@ class Vehicle {
             double diffRatio;
             double tireRadius;
             double rollingResistance;
+            double maxBrakeForce = -1.0;
         };
 
     public:
@@ -32,6 +33,10 @@ class Vehicle {
         inline void resetTravelledDistance() { m_travelledDistance = 0; }
         double linearForceToVirtualTorque(double force) const;
 
+        void setBrakePressure(double pressure);
+        inline double getBrakePressure() const { return m_brakePressure; }
+        double getMaxBrakeForce() const;
+
     protected:
         atg_scs::RigidBody *m_rotatingMass;
 
@@ -42,6 +47,8 @@ class Vehicle {
         double m_tireRadius;
         double m_travelledDistance;
         double m_rollingResistance;
+        double m_brakePressure;
+        double m_maxBrakeForce;
 };
 
 #endif /* ATG_ENGINE_SIM_VEHICLE_H */

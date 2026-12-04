@@ -1,4 +1,4 @@
-#include "..\include\engine.h"
+#include "../include/engine.h"
 #include "../include/engine.h"
 
 #include "../include/constants.h"
@@ -108,6 +108,22 @@ void Engine::destroy() {
     for (int i = 0; i < m_intakeCount; ++i) {
         m_intakes[i].destroy();
     }
+
+    for (Supercharger *sc : m_superchargers) {
+        if (sc != nullptr) {
+            sc->destroy();
+            delete sc;
+        }
+    }
+    m_superchargers.clear();
+
+    for (Turbocharger *turbo : m_turbochargers) {
+        if (turbo != nullptr) {
+            turbo->destroy();
+            delete turbo;
+        }
+    }
+    m_turbochargers.clear();
 
     m_ignitionModule.destroy();
 

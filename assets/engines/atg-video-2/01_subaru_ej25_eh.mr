@@ -30,13 +30,13 @@ private node wires {
 private node ej25_head {
     input intake_camshaft;
     input exhaust_camshaft;
-    input chamber_volume: 67 * units.cc;
+    input chamber_volume: 83.0 * units.cc;
     input intake_runner_volume: 149.6 * units.cc;
     input intake_runner_cross_section_area: 1.75 * units.inch * 1.75 * units.inch;
     input exhaust_runner_volume: 50.0 * units.cc;
     input exhaust_runner_cross_section_area: 1.25 * units.inch * 1.25 * units.inch;
 
-    input flow_attenuation: 1.0;
+    input flow_attenuation: 0.90;
     input lift_scale: 1.0;
     input flip_display: false;
     alias output __out: head;
@@ -132,12 +132,12 @@ public node subaru_ej25 {
     alias output __out: engine;
 
     engine engine(
-        name: "Subaru EJ25",
+        name: "Subaru EJ25 [Hawkeye WRX]",
         starter_torque: 70 * units.lb_ft,
         starter_speed: 500 * units.rpm,
         redline: 6500 * units.rpm,
         fuel: fuel(
-            max_burning_efficiency: 0.9,
+            max_burning_efficiency: 0.54,
             turbulence_to_flame_speed_ratio: turbulence_to_flame_speed_ratio()
         ),
         throttle_gamma: 2.0,
@@ -208,20 +208,20 @@ public node subaru_ej25 {
     )
 
     intake intake(
-        plenum_volume: 1.325 * units.L,
-        plenum_cross_section_area: 20.0 * units.cm2,
-        intake_flow_rate: k_carb(400.0),
-        runner_flow_rate: k_carb(100.0),
-        runner_length: 12.0 * units.inch,
+        plenum_volume: 1.5 * units.L,
+        plenum_cross_section_area: 22.0 * units.cm2,
+        intake_flow_rate: k_carb(780.0),
+        runner_flow_rate: k_carb(270.0),
+        runner_length: 10.5 * units.inch,
         idle_flow_rate: k_carb(0.0),
-        idle_throttle_plate_position: 0.9978,
+        idle_throttle_plate_position: 0.9983,
         velocity_decay: 1.0
     )
 
     exhaust_system_parameters es_params(
-        outlet_flow_rate: k_carb(1000.0),
-        primary_tube_length: 40.0 * units.inch,
-        primary_flow_rate: k_carb(400.0),
+        outlet_flow_rate: k_carb(1200.0),
+        primary_tube_length: 20.0 * units.inch,
+        primary_flow_rate: k_carb(460.0),
         velocity_decay: 1.0
     )
 
@@ -300,17 +300,34 @@ public node subaru_ej25 {
 
     engine.add_crankshaft(c0)
 
+    turbocharger turbo(
+        turbine_diameter: 44.0 * units.mm,
+        compressor_diameter: 53.0 * units.mm,
+        rotor_inertia: 0.00018,
+        compressor_efficiency: 0.75,
+        turbine_efficiency: 0.76,
+        turbine_flow_rate: k_carb(165.0),
+        wastegate_flow_rate: k_carb(1000.0),
+        compressor_flow_rate: k_carb(880.0),
+        max_boost: 13.5 * units.psi,
+        wastegate_gain: 2.0 * units.psi,
+        bov_threshold: 1.5 * units.psi,
+        intercooler_effectiveness: 0.78
+    )
+    turbo.add_exhaust_system(exhaust0)
+    engine.add_turbocharger(turbocharger: turbo, intake: intake)
+
     harmonic_cam_lobe intake_lobe(
-        duration_at_50_thou: 232 * units.deg,
-        gamma: 2.0,
-        lift: 9.78 * units.mm,
+        duration_at_50_thou: 220 * units.deg,
+        gamma: 1.5,
+        lift: 9.4 * units.mm,
         steps: 100
     )
 
     harmonic_cam_lobe exhaust_lobe(
-        duration_at_50_thou: 236 * units.deg,
-        gamma: 2.0,
-        lift: 9.60 * units.mm,
+        duration_at_50_thou: 224 * units.deg,
+        gamma: 1.5,
+        lift: 9.2 * units.mm,
         steps: 100
     )
 
@@ -345,31 +362,30 @@ public node subaru_ej25 {
     engine.add_ignition_module(ignition_module)
 }
 
-label car_mass(2700 * units.lb)
+label car_mass(3190 * units.lb)
 
 private node impreza {
     alias output __out:
         vehicle(
-            mass: 2700 * units.lb,
-            drag_coefficient: 0.3,
-            cross_sectional_area: (72 * units.inch) * (56 * units.inch),
-            diff_ratio: 3.9,
-            tire_radius: 10 * units.inch,
-            rolling_resistance: 0.015 * car_mass * 9.81 
+            mass: car_mass,
+            drag_coefficient: 0.33,
+            cross_sectional_area: (68.5 * units.inch) * (58.7 * units.inch),
+            diff_ratio: 3.70,
+            tire_radius: 12.4 * units.inch,
+            rolling_resistance: 0.015 * car_mass * 9.81
         );
 }
 
 private node impreza_transmission {
     alias output __out:
         transmission(
-            max_clutch_torque: 300 * units.lb_ft
+            max_clutch_torque: 450 * units.lb_ft
         )
-        .add_gear(3.636)
-        .add_gear(2.375)
-        .add_gear(1.761)
-        .add_gear(1.346)
-        .add_gear(0.971)
-        .add_gear(0.756);
+        .add_gear(3.454)
+        .add_gear(1.947)
+        .add_gear(1.366)
+        .add_gear(0.972)
+        .add_gear(0.738);
 }
 
 public node main {

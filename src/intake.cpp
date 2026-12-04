@@ -51,6 +51,33 @@ void Intake::initialize(Parameters &params) {
     m_crossSectionArea = params.CrossSectionArea;
     m_velocityDecay = params.VelocityDecay;
     m_runnerFlowRate = params.RunnerFlowRate;
+    m_hasForcedInduction = false;
+
+    GasSystem::Mix pureAir(0.0, 0.75, 0.25);
+    const double chargeVol = std::max(params.volume * 1.5, units::volume(3.5, units::L));
+    m_chargePipe.initialize(
+        units::pressure(1.0, units::atm),
+        chargeVol,
+        units::celcius(25.0),
+        pureAir);
+    m_chargePipe.setGeometry(
+        width,
+        chargeVol / params.CrossSectionArea,
+        1.0,
+        0.0);
+}
+
+void Intake::enableForcedInduction(double chargePipeVolume) {
+    m_hasForcedInduction = true;
+    GasSystem::Mix pureAir(0.0, 0.75, 0.25);
+    const double vol = (chargePipeVolume > 0.0)
+        ? chargePipeVolume
+        : units::volume(4.0, units::L);
+    m_chargePipe.setVolume(vol);
+    m_chargePipe.reset(
+        units::pressure(1.0, units::atm),
+        units::celcius(25.0),
+        pureAir);
 }
 
 void Intake::destroy() {
@@ -84,26 +111,77 @@ void Intake::process(double dt) {
     flowParams.direction_y = -1.0;
     flowParams.dt = dt;
 
-    m_atmosphere.reset(units::pressure(1.0, units::atm), units::celcius(25.0), fuelAirMix);
-    flowParams.system_0 = &m_atmosphere;
-    flowParams.system_1 = &m_system;
-    flowParams.k_flow = flowAttenuation * m_inputFlowK;
-    m_flow = m_system.flow(flowParams);
+    double idleCircuitFlow = 0.0;
 
-    m_atmosphere.reset(units::pressure(1.0, units::atm), units::celcius(25.0), fuelMix);
-    flowParams.system_0 = &m_atmosphere;
-    flowParams.system_1 = &m_system;
-    flowParams.k_flow = m_idleFlowK;
-    const double idleCircuitFlow = m_system.flow(flowParams);
+    if (!m_hasForcedInduction) {
+        m_atmosphere.reset(units::pressure(1.0, units::atm), units::celcius(25.0), fuelAirMix);
+        flowParams.system_0 = &m_atmosphere;
+        flowParams.system_1 = &m_system;
+        flowParams.k_flow = flowAttenuation * m_inputFlowK;
+        m_flow = m_system.flow(flowParams);
+
+        if (m_idleFlowK > 0.0) {
+            m_atmosphere.reset(units::pressure(1.0, units::atm), units::celcius(25.0), fuelMix);
+            flowParams.system_0 = &m_atmosphere;
+            flowParams.system_1 = &m_system;
+            flowParams.k_flow = m_idleFlowK;
+            idleCircuitFlow = m_system.flow(flowParams);
+        }
+
+        if (m_flow > 0) {
+            m_totalFuelInjected += fuelAirMix.p_fuel * m_flow;
+        }
+
+        if (idleCircuitFlow > 0) {
+            m_totalFuelInjected += fuelMix.p_fuel * idleCircuitFlow;
+        }
+    }
+    else {
+        flowParams.system_0 = &m_chargePipe;
+        flowParams.system_1 = &m_system;
+        flowParams.k_flow = flowAttenuation * m_inputFlowK;
+        m_flow = m_system.flow(flowParams);
+
+        if (m_idleFlowK > 0.0) {
+            flowParams.system_0 = &m_chargePipe;
+            flowParams.system_1 = &m_system;
+            flowParams.k_flow = m_idleFlowK;
+            idleCircuitFlow = m_system.flow(flowParams);
+        }
+
+        double dnFuelTotal = 0.0;
+        const double srcFuelFraction = m_chargePipe.mix().p_fuel;
+        if (m_flow > 0.0) {
+            const double freshAirFraction = std::max(0.0, 1.0 - srcFuelFraction);
+            dnFuelTotal += (m_flow * freshAirFraction) / ideal_afr;
+        }
+        if (idleCircuitFlow > 0.0) {
+            const double freshAirFraction = std::max(0.0, 1.0 - srcFuelFraction);
+            dnFuelTotal += (idleCircuitFlow * freshAirFraction) / idle_afr;
+        }
+
+        if (dnFuelTotal > 0.0) {
+            const double targetFuelFraction = 1.0 / (1.0 + ideal_afr);
+            const double currN = m_system.n();
+            const double currFuel = m_system.n_fuel();
+            const double maxNeededFuel = std::max(
+                0.0,
+                (targetFuelFraction * currN - currFuel) / (1.0 - targetFuelFraction));
+            const double clampedFuel = std::min(dnFuelTotal, maxNeededFuel);
+
+            if (clampedFuel > 0.0) {
+                static const GasSystem::Mix pureFuel(1.0, 0.0, 0.0);
+                const double fuelEnergy = GasSystem::kineticEnergyPerMol(
+                    units::celcius(25.0), m_system.degreesOfFreedom());
+                m_system.gainN(clampedFuel, fuelEnergy, pureFuel);
+                m_totalFuelInjected += clampedFuel;
+            }
+        }
+
+        m_chargePipe.dissipateExcessVelocity();
+        m_chargePipe.updateVelocity(dt, 1.0);
+    }
 
     m_system.dissipateExcessVelocity();
     m_system.updateVelocity(dt, m_velocityDecay);
-
-    if (m_flow > 0) {
-        m_totalFuelInjected += fuelAirMix.p_fuel * m_flow;
-    }
-
-    if (idleCircuitFlow > 0) {
-        m_totalFuelInjected += fuelMix.p_fuel * idleCircuitFlow;
-    }
 }

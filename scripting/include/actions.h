@@ -14,7 +14,9 @@
 #include "cylinder_head_node.h"
 #include "cylinder_bank_node.h"
 #include "ignition_module_node.h"
+#include "supercharger_node.h"
 #include "transmission_node.h"
+#include "turbocharger_node.h"
 #include "vehicle_node.h"
 
 namespace es_script {
@@ -318,6 +320,61 @@ namespace es_script {
         double m_flowInput = 0.0;
     };
 
+    class k_32inH2ONode : public Node {
+        class k_32inH2ONodeOutput : public piranha::NodeOutput {
+        public:
+            k_32inH2ONodeOutput() : NodeOutput(&piranha::FundamentalType::FloatType) {
+                m_input = 0.0;
+            }
+
+            virtual ~k_32inH2ONodeOutput() {
+                /* void */
+            }
+
+            virtual void fullCompute(void *target) const {
+                *reinterpret_cast<double *>(target) = GasSystem::flowConstant(
+                    units::flow(m_input, units::scfm),
+                    units::pressure(1.0, units::atm),
+                    units::pressure(32.0, units::inH2O),
+                    units::celcius(25),
+                    1.4);
+            }
+
+            double getInput() const { return m_input; }
+            void setInput(double data) { m_input = data; }
+
+        protected:
+            double m_input;
+        };
+
+    public:
+        k_32inH2ONode() { /* void */ }
+        virtual ~k_32inH2ONode() { /* void */ }
+
+    protected:
+        virtual void registerInputs() {
+            addInput("flow", &m_flowInput);
+
+            Node::registerInputs();
+        }
+
+        virtual void registerOutputs() {
+            registerOutput(&m_output, "__out");
+
+            setPrimaryOutput("__out");
+        }
+
+        virtual void _evaluate() {
+            readAllInputs();
+
+            m_output.setInput(m_flowInput);
+        }
+
+    protected:
+        k_32inH2ONodeOutput m_output;
+        double m_flowInput = 0.0;
+    };
+
     class k_CarbNode : public Node {
         class k_CarbNodeOutput : public piranha::NodeOutput {
         public:
@@ -579,6 +636,82 @@ namespace es_script {
 
     protected:
         ApplicationSettings m_settings;
+    };
+
+    class AddSuperchargerNode : public Node {
+    public:
+        AddSuperchargerNode() { /* void */ }
+        virtual ~AddSuperchargerNode() { /* void */ }
+
+    protected:
+        virtual void registerInputs() {
+            addInput("engine", &m_engine, InputTarget::Type::Object);
+            addInput("supercharger", &m_supercharger, InputTarget::Type::Object);
+            addInput("intake", &m_intake, InputTarget::Type::Object);
+
+            Node::registerInputs();
+        }
+
+        virtual void _evaluate() {
+            readAllInputs();
+
+            m_engine->addSupercharger(m_supercharger, m_intake);
+        }
+
+    protected:
+        EngineNode *m_engine = nullptr;
+        SuperchargerNode *m_supercharger = nullptr;
+        IntakeNode *m_intake = nullptr;
+    };
+
+    class AddTurboExhaustNode : public Node {
+    public:
+        AddTurboExhaustNode() { /* void */ }
+        virtual ~AddTurboExhaustNode() { /* void */ }
+
+    protected:
+        virtual void registerInputs() {
+            addInput("turbocharger", &m_turbocharger, InputTarget::Type::Object);
+            addInput("exhaust_system", &m_exhaustSystem, InputTarget::Type::Object);
+
+            Node::registerInputs();
+        }
+
+        virtual void _evaluate() {
+            readAllInputs();
+
+            m_turbocharger->addExhaustSystem(m_exhaustSystem);
+        }
+
+    protected:
+        TurbochargerNode *m_turbocharger = nullptr;
+        ExhaustSystemNode *m_exhaustSystem = nullptr;
+    };
+
+    class AddTurbochargerNode : public Node {
+    public:
+        AddTurbochargerNode() { /* void */ }
+        virtual ~AddTurbochargerNode() { /* void */ }
+
+    protected:
+        virtual void registerInputs() {
+            addInput("engine", &m_engine, InputTarget::Type::Object);
+            addInput("turbocharger", &m_turbocharger, InputTarget::Type::Object);
+            addInput("intake", &m_intake, InputTarget::Type::Object);
+
+            Node::registerInputs();
+        }
+
+        virtual void _evaluate() {
+            readAllInputs();
+
+            m_engine->addTurbocharger(m_turbocharger, m_intake);
+        }
+
+    protected:
+        EngineNode *m_engine = nullptr;
+        TurbochargerNode *m_turbocharger = nullptr;
+        IntakeNode *m_intake = nullptr;
     };
 
 } /* namespace es_script */

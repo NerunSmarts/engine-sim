@@ -25,6 +25,22 @@ namespace es_script {
             addInput("diff_ratio", &m_parameters.diffRatio);
             addInput("tire_radius", &m_parameters.tireRadius);
             addInput("rolling_resistance", &m_parameters.rollingResistance);
+            addInput("max_brake_force", &m_parameters.maxBrakeForce);
+
+            // Optional Community Edition parameters accepted for compatibility
+            addInput("stiffness", &m_unusedFloat);
+            addInput("damping", &m_unusedFloat);
+            addInput("max_flex", &m_unusedFloat);
+            addInput("limit_flex", &m_unusedBool);
+            addInput("simulate_flex", &m_unusedBool);
+            addInput("coeff_static_friction", &m_unusedFloat);
+            addInput("coeff_dynamic_friction", &m_unusedFloat);
+            addInput("wheel_base", &m_unusedFloat);
+            addInput("track", &m_unusedFloat);
+            addInput("max_brake_torque", &m_unusedFloat);
+            addInput("center_of_mass", &m_unusedFloat);
+            addInput("weight_transfer_bias", &m_unusedFloat);
+            addInput("vehicle_asset_file", &m_unusedString);
 
             ObjectReferenceNode<VehicleNode>::registerInputs();
         }
@@ -37,6 +53,9 @@ namespace es_script {
         }
 
         Vehicle::Parameters m_parameters;
+        double m_unusedFloat = 0.0;
+        bool m_unusedBool = false;
+        std::string m_unusedString;
     };
 
 } /* namespace es_script */

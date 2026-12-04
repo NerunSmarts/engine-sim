@@ -86,6 +86,7 @@ protected:
     virtual void writeToSynthesizer() = 0;
 
     atg_scs::RigidBodySystem *m_system;
+    atg_scs::RotationFrictionConstraint m_vehicleBrakes;
 
 private:
     void updateFilteredEngineSpeed(double dt);

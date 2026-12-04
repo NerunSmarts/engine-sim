@@ -30,6 +30,11 @@ class ExhaustSystem : public Part {
 
         void process(double dt);
 
+        inline void setDrivenByTurbo(bool driven) { m_drivenByTurbo = driven; }
+        inline bool isDrivenByTurbo() const { return m_drivenByTurbo; }
+        inline void setFlow(double flow) { m_flow = flow; }
+        inline double getOutletFlowRate() const { return m_outletFlowRate; }
+
         inline int getIndex() const { return m_index; }
         inline double getLength() const { return m_length; }
         inline double getFlow() const { return m_flow; }
@@ -58,6 +63,7 @@ class ExhaustSystem : public Part {
         int m_index;
 
         double m_flow;
+        bool m_drivenByTurbo = false;
 };
 
 #endif /* ATG_ENGINE_SIM_EXHAUST_SYSTEM_H */

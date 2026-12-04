@@ -54,11 +54,36 @@ The RPM hold feature will hold the engine at a specific RPM and also measure the
 
 I wrote this to demo in a [YouTube video](https://youtu.be/RKT-sKtR970), not as a real product. If you would like it to become a usable product please reach out to me or join my Discord (link can be found in the description of the aforementioned YouTube video). I use this codebase for my own purposes and so it might change frequently and without warning.
 
-## How do I build it? (Ignore this section if you're not a developer!)
-**Note: this project currently only builds on Windows!**
+## How do I build it?
+
+### Linux
+
+Install the build dependencies with Pacman on Arch Linux or CachyOS.
+
+```bash
+sudo pacman -S --needed git base-devel cmake pkgconf flex bison \
+  sdl2-compat sdl2_image boost libglvnd mesa vulkan-headers vulkan-icd-loader
+```
+
+Clone the fork, then build and run the simulator from the repository root.
+
+```bash
+git clone https://github.com/NerunSmarts/engine-sim.git
+cd engine-sim
+./scripts/build-linux.sh
+./build/engine-sim-app
+```
+
+The script initializes the submodules, applies the fork's dependency patches,
+and builds the application and tests. The first build downloads GoogleTest.
+Run the tests with `ctest --test-dir build --output-on-failure`.
+
+### Windows
 
 ### Step 1 - Clone the repository
-```git clone --recurse-submodules https://github.com/ange-yaghi/engine-sim```
+```bash
+git clone --recurse-submodules https://github.com/ange-yaghi/engine-sim
+```
 
 ### Step 2 - Install CMake
 Install the latest version of CMake [here](https://cmake.org/) if it's not already installed.

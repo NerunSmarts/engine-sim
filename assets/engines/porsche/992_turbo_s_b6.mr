@@ -1,0 +1,447 @@
+import "engine_sim.mr"
+
+units units()
+constants constants()
+impulse_response_library ir_lib()
+label cycle(2 * 360 * units.deg)
+
+private node wires {
+    output wire1: ignition_wire();
+    output wire2: ignition_wire();
+    output wire3: ignition_wire();
+    output wire4: ignition_wire();
+    output wire5: ignition_wire();
+    output wire6: ignition_wire();
+}
+
+private node porsche_b6_head {
+    input intake_camshaft;
+    input exhaust_camshaft;
+    input chamber_volume: 81.1 * units.cc;
+    input intake_runner_volume: 165.0 * units.cc;
+    input intake_runner_cross_section_area: 1.9 * units.inch * 1.9 * units.inch;
+    input exhaust_runner_volume: 55.0 * units.cc;
+    input exhaust_runner_cross_section_area: 1.45 * units.inch * 1.45 * units.inch;
+
+    input flow_attenuation: 0.50;
+    input lift_scale: 1.0;
+    input flip_display: false;
+    alias output __out: head;
+
+    function intake_flow(50 * units.thou)
+    intake_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 58 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 118 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 174 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 226 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 266 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 290 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 305 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 314 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 318 * flow_attenuation)
+
+    function exhaust_flow(50 * units.thou)
+    exhaust_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 44 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 90 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 134 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 176 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 208 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 232 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 246 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 255 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 258 * flow_attenuation)
+
+    generic_cylinder_head head(
+        chamber_volume: chamber_volume,
+        intake_runner_volume: intake_runner_volume,
+        intake_runner_cross_section_area: intake_runner_cross_section_area,
+        exhaust_runner_volume: exhaust_runner_volume,
+        exhaust_runner_cross_section_area: exhaust_runner_cross_section_area,
+
+        intake_port_flow: intake_flow,
+        exhaust_port_flow: exhaust_flow,
+        valvetrain: standard_valvetrain(
+            intake_camshaft: intake_camshaft,
+            exhaust_camshaft: exhaust_camshaft
+        ),
+        flip_display: flip_display
+    )
+}
+
+private node porsche_b6_camshaft {
+    input lobe_profile;
+    input intake_lobe_profile: lobe_profile;
+    input exhaust_lobe_profile: lobe_profile;
+    input lobe_separation: 114 * units.deg;
+    input intake_lobe_center: lobe_separation;
+    input exhaust_lobe_center: lobe_separation;
+    input advance: 0 * units.deg;
+    input base_radius: 16.5 * units.mm;
+
+    output intake_cam_0: _intake_cam_0;
+    output exhaust_cam_0: _exhaust_cam_0;
+    output intake_cam_1: _intake_cam_1;
+    output exhaust_cam_1: _exhaust_cam_1;
+
+    camshaft_parameters params(
+        advance: advance,
+        base_radius: base_radius
+    )
+
+    camshaft _intake_cam_0(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam_0(params, lobe_profile: exhaust_lobe_profile)
+    camshaft _intake_cam_1(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam_1(params, lobe_profile: exhaust_lobe_profile)
+
+    label rot(120 * units.deg)
+    label rot360(360 * units.deg)
+
+    // Firing order: 1-6-2-4-3-5 (CW Boxer-6)
+    _exhaust_cam_0
+        .add_lobe(rot360 - exhaust_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 - exhaust_lobe_center + 2 * rot) // 2
+        .add_lobe(rot360 - exhaust_lobe_center + 4 * rot) // 3
+    _intake_cam_0
+        .add_lobe(rot360 + intake_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 + intake_lobe_center + 2 * rot) // 2
+        .add_lobe(rot360 + intake_lobe_center + 4 * rot) // 3
+
+    _exhaust_cam_1
+        .add_lobe(rot360 - exhaust_lobe_center + 3 * rot) // 4
+        .add_lobe(rot360 - exhaust_lobe_center + 5 * rot) // 5
+        .add_lobe(rot360 - exhaust_lobe_center + 1 * rot) // 6
+    _intake_cam_1
+        .add_lobe(rot360 + intake_lobe_center + 3 * rot) // 4
+        .add_lobe(rot360 + intake_lobe_center + 5 * rot) // 5
+        .add_lobe(rot360 + intake_lobe_center + 1 * rot) // 6
+}
+
+private node turbulence_to_flame_speed_ratio {
+    alias output __out:
+        function(5.0)
+            .add_sample(0.0, 3.0)
+            .add_sample(5.0, 1.5 * 5.0)
+            .add_sample(10.0, 1.7 * 10.0)
+            .add_sample(15.0, 1.9 * 15.0)
+            .add_sample(20.0, 2.0 * 20.0)
+            .add_sample(25.0, 2.0 * 25.0)
+            .add_sample(30.0, 2.0 * 30.0)
+            .add_sample(35.0, 2.0 * 35.0)
+            .add_sample(40.0, 2.0 * 40.0)
+            .add_sample(45.0, 2.0 * 45.0);
+}
+
+public node porsche_992_turbo_s_b6 {
+    alias output __out: engine;
+
+    engine engine(
+        name: "Porsche 992 Turbo S (3.75L Boxer-6)",
+        starter_torque: 120 * units.lb_ft,
+        starter_speed: 450 * units.rpm,
+        redline: 7200 * units.rpm,
+        fuel: fuel(
+            max_burning_efficiency: 0.95,
+            turbulence_to_flame_speed_ratio: turbulence_to_flame_speed_ratio()
+        ),
+        throttle_gamma: 2.0,
+        hf_gain: 0.01,
+        noise: 0.85,
+        jitter: 0.35,
+        simulation_frequency: 18000
+    )
+
+    wires wires()
+
+    label stroke(76.4 * units.mm)
+    label bore(102.0 * units.mm)
+    label rod_length(138.0 * units.mm)
+    label rod_mass(495.0 * units.g)
+    label compression_height(29.5 * units.mm)
+    label crank_mass(14.5 * units.kg)
+    label flywheel_mass(7.5 * units.kg)
+    label flywheel_radius(5.8 * units.inch)
+
+    label crank_moment(
+        disk_moment_of_inertia(mass: crank_mass, radius: stroke / 2)
+    )
+    label flywheel_moment(
+        disk_moment_of_inertia(mass: flywheel_mass, radius: flywheel_radius) * 1.5
+    )
+    label other_moment(
+        disk_moment_of_inertia(mass: 4.5 * units.kg, radius: 5.5 * units.cm)
+    )
+
+    crankshaft c0(
+        throw: stroke / 2,
+        flywheel_mass: flywheel_mass,
+        mass: crank_mass,
+        friction_torque: 7.0 * units.lb_ft,
+        moment_of_inertia:
+            crank_moment + flywheel_moment + other_moment,
+        position_x: 0.0,
+        position_y: 0.0,
+        tdc: 180 * units.deg
+    )
+
+    // Opposed 180-deg crank pairs for 1-4, 2-5, 3-6 even 120-deg boxer firing
+    rod_journal rj0(angle: 0.0 * units.deg)   // cyl 1 (b0) -> 0 deg
+    rod_journal rj1(angle: 180.0 * units.deg) // cyl 4 (b1) -> 360 deg
+    rod_journal rj2(angle: 240.0 * units.deg) // cyl 2 (b0) -> 240 deg
+    rod_journal rj3(angle: 60.0 * units.deg)  // cyl 5 (b1) -> 600 deg
+    rod_journal rj4(angle: 120.0 * units.deg) // cyl 3 (b0) -> 480 deg
+    rod_journal rj5(angle: 300.0 * units.deg) // cyl 6 (b1) -> 120 deg
+    c0
+        .add_rod_journal(rj0)
+        .add_rod_journal(rj1)
+        .add_rod_journal(rj2)
+        .add_rod_journal(rj3)
+        .add_rod_journal(rj4)
+        .add_rod_journal(rj5)
+
+    piston_parameters piston_params(
+        mass: 415.0 * units.g,
+        compression_height: compression_height,
+        wrist_pin_position: 0.0,
+        displacement: 0.0
+    )
+
+    connecting_rod_parameters cr_params(
+        mass: rod_mass,
+        moment_of_inertia: rod_moment_of_inertia(
+            mass: rod_mass,
+            length: rod_length
+        ),
+        center_of_mass: 0.0,
+        length: rod_length
+    )
+
+    intake intake(
+        plenum_volume: 2.8 * units.L,
+        plenum_cross_section_area: 24.0 * units.cm2,
+        intake_flow_rate: k_carb(760.0),
+        runner_flow_rate: k_carb(220.0),
+        runner_length: 8.0 * units.inch,
+        idle_flow_rate: k_carb(0.0),
+        idle_throttle_plate_position: 0.9973,
+        velocity_decay: 0.7
+    )
+
+    exhaust_system_parameters es_params(
+        outlet_flow_rate: k_carb(1200.0),
+        primary_tube_length: 12.0 * units.inch,
+        primary_flow_rate: k_carb(420.0),
+        velocity_decay: 1.0
+    )
+
+    exhaust_system exhaust0(
+        es_params,
+        length: 520 * units.mm,
+        audio_volume: 0.013,
+        impulse_response: ir_lib.minimal_muffling_02
+    )
+    exhaust_system exhaust1(
+        es_params,
+        length: 520 * units.mm,
+        audio_volume: 0.013,
+        impulse_response: ir_lib.minimal_muffling_02
+    )
+
+    cylinder_bank_parameters bank_params(
+        bore: bore,
+        deck_height: stroke / 2 + rod_length + compression_height
+    )
+
+    cylinder_bank b0(bank_params, angle: 90.0 * units.deg)
+    cylinder_bank b1(bank_params, angle: -90.0 * units.deg)
+
+    b0
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire1,
+            primary_length: 10.0 * units.inch,
+            sound_attenuation: 0.96
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj2,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire2,
+            primary_length: 10.0 * units.inch,
+            sound_attenuation: 0.98
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj4,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire3,
+            primary_length: 10.0 * units.inch,
+            sound_attenuation: 0.97
+        )
+        .set_cylinder_head(
+            porsche_b6_head(
+                flip_display: true,
+                intake_camshaft: camshaft.intake_cam_0,
+                exhaust_camshaft: camshaft.exhaust_cam_0
+            )
+        )
+
+    b1
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire4,
+            primary_length: 10.0 * units.inch,
+            sound_attenuation: 0.96
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj3,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire5,
+            primary_length: 10.0 * units.inch,
+            sound_attenuation: 0.98
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj5,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire6,
+            primary_length: 10.0 * units.inch,
+            sound_attenuation: 0.97
+        )
+        .set_cylinder_head(
+            porsche_b6_head(
+                flip_display: false,
+                intake_camshaft: camshaft.intake_cam_1,
+                exhaust_camshaft: camshaft.exhaust_cam_1
+            )
+        )
+
+    engine
+        .add_cylinder_bank(b0)
+        .add_cylinder_bank(b1)
+
+    engine.add_crankshaft(c0)
+
+    // VTG Twin-Turbo equivalent (~22.5 psi boost)
+    turbocharger turbo(
+        turbine_diameter: 55.0 * units.mm,
+        compressor_diameter: 61.0 * units.mm,
+        rotor_inertia: 0.00024,
+        compressor_efficiency: 0.78,
+        turbine_efficiency: 0.77,
+        turbine_flow_rate: k_carb(380.0),
+        wastegate_flow_rate: k_carb(1150.0),
+        compressor_flow_rate: k_carb(1050.0),
+        max_boost: 22.5 * units.psi,
+        wastegate_gain: 2.0 * units.psi,
+        bov_threshold: 1.5 * units.psi,
+        intercooler_effectiveness: 0.84
+    )
+    turbo
+        .add_exhaust_system(exhaust0)
+        .add_exhaust_system(exhaust1)
+    engine.add_turbocharger(turbocharger: turbo, intake: intake)
+
+    harmonic_cam_lobe intake_lobe(
+        duration_at_50_thou: 222 * units.deg,
+        gamma: 1.2,
+        lift: 10.8 * units.mm,
+        steps: 100
+    )
+
+    harmonic_cam_lobe exhaust_lobe(
+        duration_at_50_thou: 226 * units.deg,
+        gamma: 1.2,
+        lift: 10.4 * units.mm,
+        steps: 100
+    )
+
+    porsche_b6_camshaft camshaft(
+        lobe_profile: "N/A",
+        intake_lobe_profile: intake_lobe,
+        exhaust_lobe_profile: exhaust_lobe,
+        intake_lobe_center: 112 * units.deg,
+        exhaust_lobe_center: 112 * units.deg,
+        base_radius: 16.5 * units.mm
+    )
+
+    function timing_curve(1000 * units.rpm)
+    timing_curve
+        .add_sample(0000 * units.rpm, 14 * units.deg)
+        .add_sample(1000 * units.rpm, 16 * units.deg)
+        .add_sample(2000 * units.rpm, 24 * units.deg)
+        .add_sample(3000 * units.rpm, 32 * units.deg)
+        .add_sample(4000 * units.rpm, 36 * units.deg)
+        .add_sample(5000 * units.rpm, 38 * units.deg)
+        .add_sample(6000 * units.rpm, 38 * units.deg)
+        .add_sample(7000 * units.rpm, 38 * units.deg)
+
+    ignition_module ignition_module(
+        timing_curve: timing_curve,
+        rev_limit: 7400 * units.rpm,
+        limiter_duration: 0.10
+    )
+    ignition_module
+        .connect_wire(wires.wire1, (0.0 / 6.0) * cycle)
+        .connect_wire(wires.wire6, (1.0 / 6.0) * cycle)
+        .connect_wire(wires.wire2, (2.0 / 6.0) * cycle)
+        .connect_wire(wires.wire4, (3.0 / 6.0) * cycle)
+        .connect_wire(wires.wire3, (4.0 / 6.0) * cycle)
+        .connect_wire(wires.wire5, (5.0 / 6.0) * cycle)
+
+    engine.add_ignition_module(ignition_module)
+}
+
+label car_mass(1640 * units.kg)
+
+private node porsche_992_chassis {
+    alias output __out:
+        vehicle(
+            mass: car_mass,
+            drag_coefficient: 0.33,
+            cross_sectional_area: (74.8 * units.inch) * (51.3 * units.inch),
+            diff_ratio: 3.09,
+            tire_radius: 13.7 * units.inch,
+            rolling_resistance: 0.015 * car_mass * 9.81
+        );
+}
+
+private node pdk_8spd {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 750 * units.lb_ft
+        )
+        .add_gear(3.91)
+        .add_gear(2.29)
+        .add_gear(1.65)
+        .add_gear(1.30)
+        .add_gear(1.00)
+        .add_gear(0.79)
+        .add_gear(0.62)
+        .add_gear(0.51);
+}
+
+public node main {
+    set_engine(porsche_992_turbo_s_b6())
+    set_vehicle(porsche_992_chassis())
+    set_transmission(pdk_8spd())
+}

@@ -104,6 +104,14 @@ bool Simulator::simulateStep() {
     }
 
     const double timestep = getTimestep();
+
+    if (m_vehicle != nullptr) {
+        const double maxBrakeTorque = m_vehicle->linearForceToVirtualTorque(
+            m_vehicle->getMaxBrakeForce() * m_vehicle->getBrakePressure());
+        m_vehicleBrakes.m_minTorque = -maxBrakeTorque;
+        m_vehicleBrakes.m_maxTorque = maxBrakeTorque;
+    }
+
     m_system->process(timestep, 1);
 
     m_engine->update(timestep);
@@ -122,12 +130,17 @@ bool Simulator::simulateStep() {
         shaft->m_body.theta = outputShaft->m_body.theta;
     }
 
-    const int index =
+    int index =
         static_cast<int>(std::floor(DynoTorqueSamples * outputShaft->getCycleAngle() / (4 * constants::pi)));
+    if (index < 0) index = 0;
+    if (index >= DynoTorqueSamples) index = DynoTorqueSamples - 1;
     const int step = m_engine->isSpinningCw() ? 1 : -1;
     m_dynoTorqueSamples[index] = m_dyno.getTorque();
 
     if (m_lastDynoTorqueSample != index) {
+        if (m_lastDynoTorqueSample < 0 || m_lastDynoTorqueSample >= DynoTorqueSamples) {
+            m_lastDynoTorqueSample = index;
+        }
         for (int i = m_lastDynoTorqueSample + step; i != index; i += step) {
             if (i >= DynoTorqueSamples) {
                 i = -1;
@@ -166,6 +179,11 @@ void Simulator::endFrame() {
 
 void Simulator::destroy() {
     m_synthesizer.destroy();
+
+    if (m_dynoTorqueSamples != nullptr) {
+        delete[] m_dynoTorqueSamples;
+        m_dynoTorqueSamples = nullptr;
+    }
 }
 
 void Simulator::startAudioRenderingThread() {

@@ -44,6 +44,12 @@ class Intake : public Part {
         virtual void destroy();
 
         void process(double dt);
+        void enableForcedInduction(double chargePipeVolume = units::volume(4.0, units::L));
+
+        inline bool hasForcedInduction() const { return m_hasForcedInduction; }
+        inline double getThrottleOpenFraction() const {
+            return (m_throttle < 0.0) ? 1.0 : ((m_throttle > 1.0) ? 0.0 : (1.0 - m_throttle));
+        }
 
         inline double getRunnerFlowRate() const { return m_runnerFlowRate; }
         inline double getThrottlePlatePosition() const { return m_idleThrottlePlatePosition * m_throttle; }
@@ -52,6 +58,7 @@ class Intake : public Part {
         inline double getVelocityDecay() const { return m_velocityDecay; }
 
         GasSystem m_system;
+        GasSystem m_chargePipe;
         double m_throttle;
 
         double m_flow;
@@ -67,6 +74,7 @@ class Intake : public Part {
         double m_idleThrottlePlatePosition;
         double m_runnerLength;
         double m_velocityDecay;
+        bool m_hasForcedInduction = false;
 
         GasSystem m_atmosphere;
 };

@@ -16,15 +16,254 @@
 
 #include "../scripting/include/compiler.h"
 
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+
 #include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <regex>
 #include <stdlib.h>
 #include <sstream>
+
+#if !defined(_WIN32)
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #if ATG_ENGINE_SIM_DISCORD_ENABLED
 #include "../discord/Discord.h"
 #endif
 
 std::string EngineSimApplication::s_buildVersion = "0.1.12a";
+
+namespace {
+
+constexpr int ControllerTriggerDeadzone = 800;
+constexpr int ControllerStickDeadzone = 3200;
+constexpr double AnalogShiftEngageThreshold = 0.65;
+constexpr double AnalogShiftReleaseThreshold = 0.35;
+
+double normalizeControllerTrigger(Sint16 value) {
+    if (value <= ControllerTriggerDeadzone) {
+        return 0.0;
+    }
+
+    const double range = static_cast<double>(32767 - ControllerTriggerDeadzone);
+    return clamp((static_cast<double>(value) - ControllerTriggerDeadzone) / range);
+}
+
+double normalizeControllerAxis(Sint16 value, int deadzone) {
+    const int absValue = std::abs(static_cast<int>(value));
+    if (absValue <= deadzone) {
+        return 0.0;
+    }
+
+    const double maxAxis = (value < 0) ? 32768.0 : 32767.0;
+    const double normalized =
+        (static_cast<double>(absValue) - deadzone) / (maxAxis - deadzone);
+    const double clamped = clamp(normalized);
+    return (value < 0) ? -clamped : clamped;
+}
+
+double normalizeUnipolarJoystickAxis(Sint16 value) {
+    // Raw pedals/triggers on SDL_Joystick often report -32768 (rest) to +32767 (full)
+    // or 0..32767. Treat > deadzone smoothly, or remap if rested near -32768.
+    if (value <= ControllerTriggerDeadzone) {
+        return 0.0;
+    }
+    return normalizeControllerTrigger(value);
+}
+
+std::string readFileText(const std::string &path) {
+    std::ifstream in(path, std::ios::in);
+    if (!in.is_open()) {
+        return "";
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+std::string stripMrComments(const std::string &source) {
+    std::istringstream in(source);
+    std::ostringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t pos = line.find("//");
+        if (pos != std::string::npos) {
+            out << line.substr(0, pos) << "\n";
+        }
+        else {
+            out << line << "\n";
+        }
+    }
+    return out.str();
+}
+
+std::string findFirstThemeNodeName(const std::string &source) {
+    const std::string clean = stripMrComments(source);
+    const std::regex themeRegex(R"(\bpublic\s+node\s+(use_[A-Za-z0-9_]+)\b)");
+    std::smatch match;
+    if (std::regex_search(clean, match, themeRegex) && match.size() > 1) {
+        return match[1].str();
+    }
+
+    const std::regex anyPublicRegex(R"(\bpublic\s+node\s+([A-Za-z0-9_]+)\b)");
+    if (std::regex_search(clean, match, anyPublicRegex) && match.size() > 1) {
+        return match[1].str();
+    }
+
+    return "";
+}
+
+bool scriptDefinesMainNode(const std::string &source) {
+    const std::string clean = stripMrComments(source);
+    return std::regex_search(clean, std::regex(R"(\bpublic\s+node\s+main\b)"));
+}
+
+bool scriptInvokesTopLevelMain(const std::string &source) {
+    const std::string clean = stripMrComments(source);
+    int depth = 0;
+    std::istringstream in(clean);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (depth == 0 && std::regex_search(line, std::regex(R"(\bmain\s*\(\s*\))"))) {
+            return true;
+        }
+        for (char c : line) {
+            if (c == '{') ++depth;
+            else if (c == '}' && depth > 0) --depth;
+        }
+    }
+    return false;
+}
+
+bool scriptInvokesTopLevelTheme(const std::string &source) {
+    const std::string clean = stripMrComments(source);
+    int depth = 0;
+    std::istringstream in(clean);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (depth == 0 &&
+            (std::regex_search(line, std::regex(R"(\buse_[A-Za-z0-9_]+\s*\()")) ||
+             std::regex_search(line, std::regex(R"(\bset_application_settings\s*\()"))))
+        {
+            return true;
+        }
+        for (char c : line) {
+            if (c == '{') ++depth;
+            else if (c == '}' && depth > 0) --depth;
+        }
+    }
+    return false;
+}
+
+std::string findImportFromMainMr(const std::string &mainMrPath, const std::string &prefix) {
+    const std::string clean = stripMrComments(readFileText(mainMrPath));
+    std::istringstream in(clean);
+    std::string line;
+    const std::regex importRegex("\\bimport\\s+\"([^\"]+)\"");
+    while (std::getline(in, line)) {
+        std::smatch match;
+        if (std::regex_search(line, match, importRegex) && match.size() > 1) {
+            const std::string rel = match[1].str();
+            if (rel.rfind(prefix, 0) == 0) {
+                return rel;
+            }
+        }
+    }
+    return "";
+}
+
+#if !defined(_WIN32)
+std::string runNativeFileDialog(const std::string &title, const std::string &initialDir) {
+    int pipeFd[2];
+    if (pipe(pipeFd) != 0) {
+        return "";
+    }
+
+    const bool hasKdialog = std::filesystem::exists("/usr/bin/kdialog");
+    const bool hasZenity = std::filesystem::exists("/usr/bin/zenity");
+    if (!hasKdialog && !hasZenity) {
+        close(pipeFd[0]);
+        close(pipeFd[1]);
+        return "";
+    }
+
+    const pid_t pid = fork();
+    if (pid < 0) {
+        close(pipeFd[0]);
+        close(pipeFd[1]);
+        return "";
+    }
+
+    if (pid == 0) {
+        close(pipeFd[0]);
+        dup2(pipeFd[1], STDOUT_FILENO);
+        close(pipeFd[1]);
+
+        if (hasKdialog) {
+            std::string startDir = initialDir;
+            const char *argv[] = {
+                "kdialog",
+                "--title",
+                title.c_str(),
+                "--getopenfilename",
+                startDir.c_str(),
+                "*.mr|Engine Sim Scripts (*.mr)",
+                nullptr
+            };
+            execv("/usr/bin/kdialog", const_cast<char *const *>(argv));
+        }
+        else {
+            std::string startArg = initialDir;
+            if (!startArg.empty() && startArg.back() != '/') {
+                startArg += '/';
+            }
+            const std::string titleArg = "--title=" + title;
+            const std::string fileArg = "--filename=" + startArg;
+            const char *argv[] = {
+                "zenity",
+                "--file-selection",
+                titleArg.c_str(),
+                fileArg.c_str(),
+                "--file-filter=Engine Sim Scripts (*.mr) | *.mr",
+                nullptr
+            };
+            execv("/usr/bin/zenity", const_cast<char *const *>(argv));
+        }
+        _exit(127);
+    }
+
+    close(pipeFd[1]);
+    std::string output;
+    char buf[512];
+    ssize_t n = 0;
+    while ((n = read(pipeFd[0], buf, sizeof(buf))) > 0) {
+        output.append(buf, static_cast<size_t>(n));
+    }
+    close(pipeFd[0]);
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) {
+        output.pop_back();
+    }
+
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return "";
+    }
+
+    return output;
+}
+#endif
+
+} /* namespace */
 
 EngineSimApplication::EngineSimApplication() {
     m_assetPath = "";
@@ -104,6 +343,18 @@ void EngineSimApplication::initialize(void *instance, ysContextObject::DeviceAPI
 
         confFile.close();
     }
+    else if (!std::filesystem::exists(enginePath) || !std::filesystem::exists(m_assetPath)) {
+        if (std::filesystem::exists("dependencies/submodules/delta-studio/engines/basic") &&
+            std::filesystem::exists("assets"))
+        {
+            enginePath = "dependencies/submodules/delta-studio/engines/basic";
+            m_assetPath = "assets";
+        }
+        else {
+            enginePath = modulePath.Append("../dependencies/submodules/delta-studio/engines/basic").ToString();
+            m_assetPath = modulePath.Append("../assets").ToString();
+        }
+    }
 
     m_engine.GetConsole()->SetDefaultFontDirectory(enginePath + "/fonts/");
 
@@ -121,7 +372,10 @@ void EngineSimApplication::initialize(void *instance, ysContextObject::DeviceAPI
     settings.WindowWidth = 1920;
     settings.WindowHeight = 1080;
 
-    m_engine.CreateGameWindow(settings);
+    if (m_engine.CreateGameWindow(settings) != ysError::None || m_engine.GetDevice() == nullptr) {
+        std::cerr << "Failed to initialize game window or graphics device." << std::endl;
+        return;
+    }
 
     m_engine.GetDevice()->CreateSubRenderTarget(
         &m_mainRenderTarget,
@@ -183,6 +437,15 @@ void EngineSimApplication::initialize() {
     m_audioSource->SetPan(0.0f);
     m_audioSource->SetVolume(1.0f);
 
+    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) == 0) {
+        m_controllerSubsystemActive = true;
+        SDL_GameControllerEventState(SDL_ENABLE);
+        SDL_JoystickEventState(SDL_ENABLE);
+        openControllerIfAvailable();
+    }
+
+    startPhysicsThread();
+
 #ifdef ATG_ENGINE_SIM_DISCORD_ENABLED
     // Create a global instance of discord-rpc
     CDiscord::CreateInstance();
@@ -200,39 +463,41 @@ void EngineSimApplication::initialize() {
 }
 
 void EngineSimApplication::process(float frame_dt) {
-    frame_dt = static_cast<float>(clamp(frame_dt, 1 / 200.0f, 1 / 30.0f));
+    frame_dt = static_cast<float>(clamp(frame_dt, 1 / 2000.0f, 1 / 30.0f));
 
-    double speed = 1.0 / 1.0;
-    if (m_engine.IsKeyDown(ysKey::Code::N1)) {
-        speed = 1 / 10.0;
-    }
-    else if (m_engine.IsKeyDown(ysKey::Code::N2)) {
-        speed = 1 / 100.0;
-    }
-    else if (m_engine.IsKeyDown(ysKey::Code::N3)) {
-        speed = 1 / 200.0;
-    }
-    else if (m_engine.IsKeyDown(ysKey::Code::N4)) {
-        speed = 1 / 500.0;
-    }
-    else if (m_engine.IsKeyDown(ysKey::Code::N5)) {
-        speed = 1 / 1000.0;
+    if (m_simulator == nullptr) {
+        return;
     }
 
-    if (m_engine.IsKeyDown(ysKey::Code::F1)) {
-        m_displayAngle += frame_dt * 1.0f;
-    }
-    else if (m_engine.IsKeyDown(ysKey::Code::F2)) {
-        m_displayAngle -= frame_dt * 1.0f;
-    }
-    else if (m_engine.ProcessKeyDown(ysKey::Code::F3)) {
-        m_displayAngle = 0.0f;
+    m_simulator->setSimulationSpeed(m_simulationSpeed);
+
+    if (m_iceEngine != nullptr) {
+        if (m_simulator->m_dyno.m_enabled) {
+            if (!m_simulator->m_dyno.m_hold) {
+                if (m_simulator->getFilteredDynoTorque() > units::torque(1.0, units::ft_lb)) {
+                    m_dynoSpeed += units::rpm(500) * frame_dt;
+                }
+                else {
+                    m_dynoSpeed *= (1 / (1 + frame_dt));
+                }
+
+                if (m_dynoSpeed > m_iceEngine->getRedline()) {
+                    m_simulator->m_dyno.m_enabled = false;
+                    m_dynoSpeed = units::rpm(0);
+                }
+            }
+        }
+        else {
+            if (!m_simulator->m_dyno.m_hold) {
+                m_dynoSpeed = units::rpm(0);
+            }
+        }
+
+        m_dynoSpeed = clamp(m_dynoSpeed, m_iceEngine->getDynoMinSpeed(), m_iceEngine->getDynoMaxSpeed());
+        m_simulator->m_dyno.m_rotationSpeed = m_dynoSpeed;
     }
 
-    m_simulator->setSimulationSpeed(speed);
-
-    const double avgFramerate = clamp(m_engine.GetAverageFramerate(), 30.0f, 1000.0f);
-    m_simulator->startFrame(1 / avgFramerate);
+    m_simulator->startFrame(frame_dt);
 
     auto proc_t0 = std::chrono::steady_clock::now();
     const int iterationCount = m_simulator->getFrameIterationCount();
@@ -270,23 +535,26 @@ void EngineSimApplication::process(float frame_dt) {
         maxWrite = 0;
     }
 
-    int16_t *samples = new int16_t[maxWrite];
-    const int readSamples = m_simulator->readAudioOutput(maxWrite, samples);
+    int readSamples = 0;
+    if (maxWrite > 0) {
+        int16_t *samples = new int16_t[maxWrite];
+        readSamples = m_simulator->readAudioOutput(maxWrite, samples);
 
-    for (SampleOffset i = 0; i < (SampleOffset)readSamples && i < maxWrite; ++i) {
-        const int16_t sample = samples[i];
-        if (m_oscillatorSampleOffset % 4 == 0) {
-            m_oscCluster->getAudioWaveformOscilloscope()->addDataPoint(
-                m_oscillatorSampleOffset,
-                sample / (float)(INT16_MAX));
+        for (SampleOffset i = 0; i < (SampleOffset)readSamples && i < maxWrite; ++i) {
+            const int16_t sample = samples[i];
+            if (m_oscillatorSampleOffset % 4 == 0) {
+                m_oscCluster->getAudioWaveformOscilloscope()->addDataPoint(
+                    m_oscillatorSampleOffset,
+                    sample / (float)(INT16_MAX));
+            }
+
+            m_audioBuffer.writeSample(sample, m_audioBuffer.m_writePointer, (int)i);
+
+            m_oscillatorSampleOffset = (m_oscillatorSampleOffset + 1) % (44100 / 10);
         }
 
-        m_audioBuffer.writeSample(sample, m_audioBuffer.m_writePointer, (int)i);
-
-        m_oscillatorSampleOffset = (m_oscillatorSampleOffset + 1) % (44100 / 10);
+        delete[] samples;
     }
-
-    delete[] samples;
 
     if (readSamples > 0) {
         SampleOffset size0, size1;
@@ -344,21 +612,313 @@ float EngineSimApplication::unitsToPixels(float units) const {
     return units * f;
 }
 
+void EngineSimApplication::startPhysicsThread() {
+    if (m_physicsRunning.load()) {
+        return;
+    }
+
+    m_physicsRunning.store(true);
+    m_physicsThread = std::thread(&EngineSimApplication::physicsThreadLoop, this);
+}
+
+void EngineSimApplication::stopPhysicsThread() {
+    if (!m_physicsRunning.load()) {
+        return;
+    }
+
+    m_physicsRunning.store(false);
+    m_simulationCv.notify_all();
+    if (m_physicsThread.joinable()) {
+        m_physicsThread.join();
+    }
+}
+
+void EngineSimApplication::physicsThreadLoop() {
+    constexpr auto targetTickInterval = std::chrono::microseconds(4167); // ~240 Hz
+    constexpr double maxSliceDt = 1.0 / 120.0;
+    auto lastTime = std::chrono::steady_clock::now();
+
+    while (m_physicsRunning.load(std::memory_order_acquire)) {
+        if (m_renderWaiting.load(std::memory_order_acquire)) {
+            std::unique_lock<std::mutex> waitLock(m_simulationMutex);
+            m_simulationCv.wait_for(waitLock, std::chrono::milliseconds(5), [this] {
+                return !m_physicsRunning.load(std::memory_order_acquire) ||
+                       !m_renderWaiting.load(std::memory_order_acquire);
+            });
+            continue;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        double elapsed = std::chrono::duration<double>(now - lastTime).count();
+
+        const bool stepRequested = m_physicsStepRequest.exchange(0) > 0;
+        if (m_paused && !stepRequested) {
+            lastTime = now;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+
+        const double dt = stepRequested ? (1.0 / 60.0) : std::min(elapsed, maxSliceDt);
+        if (dt >= (1.0 / 1000.0)) {
+            lastTime = now;
+
+            std::lock_guard<std::mutex> lock(m_simulationMutex);
+            process(static_cast<float>(dt));
+        }
+
+        const auto tickEnd = std::chrono::steady_clock::now();
+        const auto tickDuration = tickEnd - now;
+        if (tickDuration < targetTickInterval) {
+            std::this_thread::sleep_for(targetTickInterval - tickDuration);
+        }
+        else if (!m_renderWaiting.load(std::memory_order_acquire)) {
+            std::this_thread::sleep_for(std::chrono::microseconds(250));
+        }
+    }
+}
+
+void EngineSimApplication::openControllerIfAvailable() {
+    if (m_controller != nullptr || m_joystick != nullptr) {
+        return;
+    }
+
+    const int joystickCount = SDL_NumJoysticks();
+    for (int joystickIndex = 0; joystickIndex < joystickCount; ++joystickIndex) {
+        if (SDL_IsGameController(joystickIndex)) {
+            m_controller = SDL_GameControllerOpen(joystickIndex);
+            if (m_controller != nullptr) {
+                return;
+            }
+        }
+    }
+
+    for (int joystickIndex = 0; joystickIndex < joystickCount; ++joystickIndex) {
+        if (!SDL_IsGameController(joystickIndex)) {
+            m_joystick = SDL_JoystickOpen(joystickIndex);
+            if (m_joystick != nullptr) {
+                return;
+            }
+        }
+    }
+}
+
+void EngineSimApplication::closeController() {
+    if (m_controller != nullptr) {
+        SDL_GameControllerClose(m_controller);
+        m_controller = nullptr;
+    }
+    if (m_joystick != nullptr) {
+        SDL_JoystickClose(m_joystick);
+        m_joystick = nullptr;
+    }
+    m_prevControllerLeftBumper = false;
+    m_prevControllerRightBumper = false;
+    m_prevControllerDynoButton = false;
+    m_prevControllerIgnitionButton = false;
+    m_prevControllerHoldButton = false;
+    m_analogShiftState = 0;
+}
+
+void EngineSimApplication::requestLoadEngine() {
+    startFileDialogAsync(false);
+}
+
+void EngineSimApplication::requestLoadTheme() {
+    startFileDialogAsync(true);
+}
+
+void EngineSimApplication::requestReload() {
+    m_reloadRequested.store(true, std::memory_order_release);
+}
+
+void EngineSimApplication::requestExit() {
+    m_exitRequested.store(true, std::memory_order_release);
+}
+
+void EngineSimApplication::startFileDialogAsync(bool isTheme) {
+#if !defined(_WIN32)
+    if (m_dialogOpen.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+
+    if (m_dialogThread.joinable()) {
+        m_dialogThread.join();
+    }
+
+    const std::string subDir = isTheme ? "/themes" : "/engines";
+    std::string startDir = m_assetPath + subDir;
+    if (!std::filesystem::exists(startDir)) {
+        startDir = m_assetPath;
+    }
+    std::error_code ec;
+    const std::string canonicalStart = std::filesystem::weakly_canonical(startDir, ec).string();
+    if (!canonicalStart.empty()) {
+        startDir = canonicalStart;
+    }
+
+    const std::string title = isTheme ? "Load Theme (.mr)" : "Load Engine (.mr)";
+    if (m_infoCluster != nullptr) {
+        m_infoCluster->setLogMessage(isTheme ? "Select a theme script..." : "Select an engine script...");
+    }
+
+    m_dialogThread = std::thread([this, isTheme, title, startDir]() {
+        const std::string chosen = runNativeFileDialog(title, startDir);
+        {
+            std::lock_guard<std::mutex> lock(m_dialogMutex);
+            m_dialogResultPath = chosen;
+            m_dialogIsTheme = isTheme;
+            m_dialogCompleted = true;
+        }
+        m_dialogOpen.store(false, std::memory_order_release);
+    });
+#else
+    (void)isTheme;
+#endif
+}
+
+void EngineSimApplication::reloadActiveScript() {
+    stopPhysicsThread();
+    if (m_audioSource != nullptr) {
+        m_audioSource->SetMode(ysAudioSource::Mode::Stop);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_simulationMutex);
+        loadScript();
+    }
+
+    if (m_audioSource != nullptr && m_simulator != nullptr && m_simulator->getEngine() != nullptr) {
+        m_audioSource->SetMode(ysAudioSource::Mode::Loop);
+    }
+    startPhysicsThread();
+}
+
+void EngineSimApplication::processPendingUiActions() {
+    std::string chosenPath;
+    bool chosenIsTheme = false;
+    bool hasDialogResult = false;
+    {
+        std::lock_guard<std::mutex> lock(m_dialogMutex);
+        if (m_dialogCompleted) {
+            chosenPath = m_dialogResultPath;
+            chosenIsTheme = m_dialogIsTheme;
+            m_dialogCompleted = false;
+            m_dialogResultPath.clear();
+            hasDialogResult = true;
+        }
+    }
+
+    if (hasDialogResult) {
+        if (chosenPath.empty()) {
+            if (m_infoCluster != nullptr) {
+                m_infoCluster->setLogMessage(chosenIsTheme ? "Theme load cancelled" : "Engine load cancelled");
+            }
+        }
+        else {
+            const std::string prevEngine = m_selectedEnginePath;
+            const std::string prevTheme = m_selectedThemePath;
+
+            if (chosenIsTheme) {
+                m_selectedThemePath = chosenPath;
+            }
+            else {
+                m_selectedEnginePath = chosenPath;
+            }
+
+            Engine *engine = nullptr;
+            Vehicle *vehicle = nullptr;
+            Transmission *transmission = nullptr;
+            if (compileConfiguredScript(
+                    m_selectedEnginePath,
+                    m_selectedThemePath,
+                    &engine,
+                    &vehicle,
+                    &transmission))
+            {
+                stopPhysicsThread();
+                if (m_audioSource != nullptr) {
+                    m_audioSource->SetMode(ysAudioSource::Mode::Stop);
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(m_simulationMutex);
+                    loadEngine(engine, vehicle, transmission);
+                    refreshUserInterface();
+                }
+
+                if (m_audioSource != nullptr && m_simulator != nullptr && m_simulator->getEngine() != nullptr) {
+                    m_audioSource->SetMode(ysAudioSource::Mode::Loop);
+                }
+                startPhysicsThread();
+
+                if (m_infoCluster != nullptr) {
+                    const std::string stem = std::filesystem::path(chosenPath).filename().string();
+                    m_infoCluster->setLogMessage(
+                        std::string(chosenIsTheme ? "Loaded theme: " : "Loaded engine: ") + stem);
+                }
+            }
+            else {
+                m_selectedEnginePath = prevEngine;
+                m_selectedThemePath = prevTheme;
+                if (m_infoCluster != nullptr) {
+                    const std::string stem = std::filesystem::path(chosenPath).filename().string();
+                    m_infoCluster->setLogMessage("Failed to compile: " + stem);
+                }
+            }
+        }
+    }
+
+    if (m_reloadRequested.exchange(false, std::memory_order_acq_rel)) {
+        reloadActiveScript();
+        if (m_infoCluster != nullptr) {
+            m_infoCluster->setLogMessage("Reloaded script");
+        }
+    }
+}
+
+void EngineSimApplication::shiftGear(int delta) {
+    Transmission *transmission = m_simulator->getTransmission();
+    if (transmission == nullptr) {
+        return;
+    }
+
+    const int prevGear = transmission->getGear();
+    transmission->changeGear(prevGear + delta);
+    const int newGear = transmission->getGear();
+    if (newGear == prevGear) {
+        return;
+    }
+
+    if (delta > 0) {
+        m_infoCluster->setLogMessage(
+            "UPSHIFTED TO " + std::to_string(newGear + 1));
+    }
+    else if (newGear != -1) {
+        m_infoCluster->setLogMessage(
+            "DOWNSHIFTED TO " + std::to_string(newGear + 1));
+    }
+    else {
+        m_infoCluster->setLogMessage("SHIFTED TO NEUTRAL");
+    }
+}
+
 void EngineSimApplication::run() {
+    if (!m_engine.IsInitialized() || !m_engine.IsOpen() || m_simulator == nullptr) {
+        return;
+    }
+
     while (true) {
         m_engine.StartFrame();
 
         if (!m_engine.IsOpen()) break;
-        if (m_engine.ProcessKeyDown(ysKey::Code::Escape)) {
+        if (m_engine.ProcessKeyDown(ysKey::Code::Escape) ||
+            m_exitRequested.load(std::memory_order_acquire))
+        {
             break;
         }
 
         if (m_engine.ProcessKeyDown(ysKey::Code::Return)) {
-            m_audioSource->SetMode(ysAudioSource::Mode::Stop);
-            loadScript();
-            if (m_simulator->getEngine() != nullptr) {
-                m_audioSource->SetMode(ysAudioSource::Mode::Loop);
-            }
+            requestReload();
         }
 
         if (m_engine.ProcessKeyDown(ysKey::Code::Tab)) {
@@ -383,8 +943,6 @@ void EngineSimApplication::run() {
 
         updateScreenSizeStability();
 
-        processEngineInput();
-
         if (m_engine.ProcessKeyDown(ysKey::Code::Insert) &&
             m_engine.GetGameWindow()->IsActive()) {
             if (!isRecording() && readyToRecord()) {
@@ -399,13 +957,24 @@ void EngineSimApplication::run() {
             stopRecording();
         }
 
-        if (!m_paused || m_engine.ProcessKeyDown(ysKey::Code::Right)) {
-            process(m_engine.GetFrameLength());
+        if (m_paused && m_engine.ProcessKeyDown(ysKey::Code::Right)) {
+            m_physicsStepRequest.fetch_add(1);
         }
 
-        m_uiManager.update(m_engine.GetFrameLength());
+        m_renderWaiting.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(m_simulationMutex);
+            m_renderWaiting.store(false, std::memory_order_release);
+            processEngineInput();
+            m_uiManager.update(m_engine.GetFrameLength());
+            renderScene();
+        }
+        m_simulationCv.notify_all();
 
-        renderScene();
+        processPendingUiActions();
+        if (m_exitRequested.load(std::memory_order_acquire)) {
+            break;
+        }
 
         m_engine.EndFrame();
 
@@ -413,6 +982,8 @@ void EngineSimApplication::run() {
             recordFrame();
         }
     }
+
+    stopPhysicsThread();
 
     if (isRecording()) {
         stopRecording();
@@ -422,15 +993,32 @@ void EngineSimApplication::run() {
 }
 
 void EngineSimApplication::destroy() {
-    m_shaderSet.Destroy();
+    stopPhysicsThread();
+    if (m_dialogThread.joinable()) {
+        m_dialogThread.join();
+    }
+    closeController();
 
-    m_engine.GetDevice()->DestroyGPUBuffer(m_geometryVertexBuffer);
-    m_engine.GetDevice()->DestroyGPUBuffer(m_geometryIndexBuffer);
+    if (m_controllerSubsystemActive) {
+        SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK);
+        m_controllerSubsystemActive = false;
+    }
 
-    m_assetManager.Destroy();
-    m_engine.Destroy();
+    if (m_engine.IsInitialized()) {
+        m_shaderSet.Destroy();
 
-    m_simulator->destroy();
+        if (m_engine.GetDevice() != nullptr) {
+            m_engine.GetDevice()->DestroyGPUBuffer(m_geometryVertexBuffer);
+            m_engine.GetDevice()->DestroyGPUBuffer(m_geometryIndexBuffer);
+        }
+
+        m_assetManager.Destroy();
+        m_engine.Destroy();
+    }
+
+    if (m_simulator != nullptr) {
+        m_simulator->destroy();
+    }
     m_audioBuffer.destroy();
 }
 
@@ -490,20 +1078,27 @@ void EngineSimApplication::loadEngine(
     for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
         ImpulseResponse *response = engine->getExhaustSystem(i)->getImpulseResponse();
 
+#if defined(_WIN32)
         ysWindowsAudioWaveFile waveFile;
-        waveFile.OpenFile(response->getFilename().c_str());
-        waveFile.InitializeInternalBuffer(waveFile.GetSampleCount());
-        waveFile.FillBuffer(0);
-        waveFile.CloseFile();
+#else
+        ysSDLAudioWaveFile waveFile;
+#endif
+        if (waveFile.OpenFile(response->getFilename().c_str()) == ysAudioFile::Error::None &&
+            waveFile.GetSampleCount() > 0)
+        {
+            waveFile.InitializeInternalBuffer(waveFile.GetSampleCount());
+            waveFile.FillBuffer(0);
+            waveFile.CloseFile();
 
-        m_simulator->synthesizer().initializeImpulseResponse(
-            reinterpret_cast<const int16_t *>(waveFile.GetBuffer()),
-            waveFile.GetSampleCount(),
-            response->getVolume(),
-            i
-        );
+            m_simulator->synthesizer().initializeImpulseResponse(
+                reinterpret_cast<const int16_t *>(waveFile.GetBuffer()),
+                waveFile.GetSampleCount(),
+                response->getVolume(),
+                i
+            );
 
-        waveFile.DestroyInternalBuffer();
+            waveFile.DestroyInternalBuffer();
+        }
     }
 
     m_simulator->startAudioRenderingThread();
@@ -615,31 +1210,144 @@ const SimulationObject::ViewParameters &
     return m_viewParameters;
 }
 
+bool EngineSimApplication::compileConfiguredScript(
+    const std::string &enginePath,
+    const std::string &themePath,
+    Engine **engine,
+    Vehicle **vehicle,
+    Transmission **transmission)
+{
+    *engine = nullptr;
+    *vehicle = nullptr;
+    *transmission = nullptr;
+
+#ifdef ATG_ENGINE_SIM_PIRANHA_ENABLED
+    es_script::Compiler compiler;
+    compiler.initialize();
+
+    std::error_code ec;
+    const std::string canonAssets = std::filesystem::weakly_canonical(m_assetPath, ec).string();
+    const std::string canonEs = std::filesystem::weakly_canonical(m_assetPath + "/../es", ec).string();
+    if (!canonAssets.empty()) {
+        compiler.addSearchPath(canonAssets + "/");
+    }
+    if (!canonEs.empty()) {
+        compiler.addSearchPath(canonEs + "/");
+    }
+
+    const std::string mainScript = m_assetPath + "/main.mr";
+    bool compiled = false;
+    std::string tempScriptPath;
+
+    if (enginePath.empty() && themePath.empty()) {
+        compiled = compiler.compile(mainScript);
+    }
+    else {
+        std::string resolvedEngine = enginePath;
+        if (resolvedEngine.empty()) {
+            const std::string relEngine = findImportFromMainMr(mainScript, "engines/");
+            resolvedEngine = !relEngine.empty() ? (m_assetPath + "/" + relEngine) : mainScript;
+        }
+        resolvedEngine = std::filesystem::weakly_canonical(resolvedEngine, ec).string();
+
+        std::string resolvedTheme = themePath;
+        if (resolvedTheme.empty()) {
+            const std::string relTheme = findImportFromMainMr(mainScript, "themes/");
+            if (!relTheme.empty()) {
+                resolvedTheme = m_assetPath + "/" + relTheme;
+            }
+            else {
+                resolvedTheme = m_assetPath + "/themes/default.mr";
+            }
+        }
+        resolvedTheme = std::filesystem::weakly_canonical(resolvedTheme, ec).string();
+
+        const std::string engineDir = std::filesystem::path(resolvedEngine).parent_path().string();
+        if (!engineDir.empty()) {
+            compiler.addSearchPath(engineDir + "/");
+        }
+
+        const std::string engineSource = readFileText(resolvedEngine);
+        const std::string themeSource = readFileText(resolvedTheme);
+        const std::string themeNode = findFirstThemeNodeName(themeSource);
+
+        if (themePath.empty() && scriptInvokesTopLevelMain(engineSource) && scriptInvokesTopLevelTheme(engineSource)) {
+            compiled = compiler.compile(resolvedEngine);
+        }
+        else {
+            const std::string uniqueTag = std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+            tempScriptPath = (std::filesystem::temp_directory_path() / ("engine_sim_session_" + uniqueTag + ".mr")).string();
+
+            std::ofstream wrapper(tempScriptPath, std::ios::out | std::ios::trunc);
+            if (wrapper.is_open()) {
+                wrapper << "import \"engine_sim.mr\"\n";
+                if (!resolvedTheme.empty() && !themeNode.empty() && !scriptInvokesTopLevelTheme(engineSource)) {
+                    wrapper << "import \"" << resolvedTheme << "\"\n";
+                }
+                else if (!themePath.empty() && !resolvedTheme.empty() && !themeNode.empty()) {
+                    // Explicit theme override: import the chosen theme and apply it after engine's defaults
+                    wrapper << "import \"" << resolvedTheme << "\"\n";
+                }
+                wrapper << "import \"" << resolvedEngine << "\"\n\n";
+
+                if (scriptDefinesMainNode(engineSource)) {
+                    wrapper << "main()\n";
+                }
+                if (!themeNode.empty() && (!themePath.empty() || !scriptInvokesTopLevelTheme(engineSource))) {
+                    wrapper << themeNode << "()\n";
+                }
+                wrapper.close();
+
+                compiled = compiler.compile(tempScriptPath);
+            }
+        }
+    }
+
+    bool loadedValidEngine = false;
+    if (compiled) {
+        *es_script::Compiler::output() = es_script::Compiler::Output{};
+        const es_script::Compiler::Output output = compiler.execute();
+
+        if (output.engine != nullptr) {
+            configure(output.applicationSettings);
+            *engine = output.engine;
+            *vehicle = output.vehicle;
+            *transmission = output.transmission;
+            loadedValidEngine = true;
+        }
+        else {
+            if (output.vehicle != nullptr) {
+                delete output.vehicle;
+            }
+            if (output.transmission != nullptr) {
+                delete output.transmission;
+            }
+        }
+    }
+
+    compiler.destroy();
+
+    if (!tempScriptPath.empty()) {
+        std::filesystem::remove(tempScriptPath, ec);
+    }
+
+    return loadedValidEngine;
+#else
+    return false;
+#endif /* ATG_ENGINE_SIM_PIRANHA_ENABLED */
+}
+
 void EngineSimApplication::loadScript() {
     Engine *engine = nullptr;
     Vehicle *vehicle = nullptr;
     Transmission *transmission = nullptr;
 
-#ifdef ATG_ENGINE_SIM_PIRANHA_ENABLED
-    es_script::Compiler compiler;
-    compiler.initialize();
-    const bool compiled = compiler.compile("../assets/main.mr");
-    if (compiled) {
-        const es_script::Compiler::Output output = compiler.execute();
-        configure(output.applicationSettings);
-
-        engine = output.engine;
-        vehicle = output.vehicle;
-        transmission = output.transmission;
-    }
-    else {
+    if (!compileConfiguredScript(m_selectedEnginePath, m_selectedThemePath, &engine, &vehicle, &transmission)) {
         engine = nullptr;
         vehicle = nullptr;
         transmission = nullptr;
     }
-
-    compiler.destroy();
-#endif /* ATG_ENGINE_SIM_PIRANHA_ENABLED */
 
     if (vehicle == nullptr) {
         Vehicle::Parameters vehParams;
@@ -672,8 +1380,52 @@ void EngineSimApplication::processEngineInput() {
         return;
     }
 
+    if (m_controllerSubsystemActive) {
+        SDL_GameControllerUpdate();
+        SDL_JoystickUpdate();
+
+        if (m_controller != nullptr && !SDL_GameControllerGetAttached(m_controller)) {
+            closeController();
+        }
+        if (m_joystick != nullptr && !SDL_JoystickGetAttached(m_joystick)) {
+            closeController();
+        }
+
+        if (m_controller == nullptr && m_joystick == nullptr) {
+            openControllerIfAvailable();
+        }
+    }
+
     const float dt = m_engine.GetFrameLength();
     const bool fineControlMode = m_engine.IsKeyDown(ysKey::Code::Space);
+
+    double speed = 1.0;
+    if (m_engine.IsKeyDown(ysKey::Code::N1)) {
+        speed = 1 / 10.0;
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::N2)) {
+        speed = 1 / 100.0;
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::N3)) {
+        speed = 1 / 200.0;
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::N4)) {
+        speed = 1 / 500.0;
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::N5)) {
+        speed = 1 / 1000.0;
+    }
+    m_simulationSpeed = speed;
+
+    if (m_engine.IsKeyDown(ysKey::Code::F1)) {
+        m_displayAngle += dt * 1.0f;
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::F2)) {
+        m_displayAngle -= dt * 1.0f;
+    }
+    else if (m_engine.ProcessKeyDown(ysKey::Code::F3)) {
+        m_displayAngle = 0.0f;
+    }
 
     const int mouseWheel = m_engine.GetMouseWheel();
     const int mouseWheelDelta = mouseWheel - m_lastMouseWheel;
@@ -759,6 +1511,33 @@ void EngineSimApplication::processEngineInput() {
 
         m_infoCluster->setLogMessage("[N] - Set simulation freq to " + std::to_string(m_simulator->getSimulationFrequency()));
     }
+    else if (m_engine.IsKeyDown(ysKey::Code::K)) {
+        const double rate = fineControlMode
+            ? 0.001
+            : 0.01;
+
+        Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+        audioParams.forcedInductionVolume = clamp(audioParams.forcedInductionVolume + mouseWheelDelta * rate * dt);
+
+        m_simulator->synthesizer().setAudioParameters(audioParams);
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[K] - Set forced induction vol to " + std::to_string(audioParams.forcedInductionVolume));
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::J)) {
+        const double rate = fineControlMode
+            ? 0.001
+            : 0.01;
+
+        Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+        audioParams.superchargerHighFreqVolume =
+            clamp(audioParams.superchargerHighFreqVolume + mouseWheelDelta * rate * dt);
+
+        m_simulator->synthesizer().setAudioParameters(audioParams);
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[J] - Set SC high-freq whine to " + std::to_string(audioParams.superchargerHighFreqVolume));
+    }
     else if (m_engine.IsKeyDown(ysKey::Code::G) && m_simulator->m_dyno.m_hold) {
         if (mouseWheelDelta > 0) {
             m_dynoSpeed += m_iceEngine->getDynoHoldStep();
@@ -791,13 +1570,8 @@ void EngineSimApplication::processEngineInput() {
         m_targetSpeedSetting = clamp(m_targetSpeedSetting + mouseWheelDelta * 0.0001);
     }
 
-    if (prevTargetThrottle != m_targetSpeedSetting) {
-        m_infoCluster->setLogMessage("Speed control set to " + std::to_string(m_targetSpeedSetting));
-    }
+    m_targetBrakePressure = 0.0;
 
-    m_speedSetting = m_targetSpeedSetting * 0.5 + 0.5 * m_speedSetting;
-
-    m_iceEngine->setSpeedControl(m_speedSetting);
     if (m_engine.ProcessKeyDown(ysKey::Code::M)) {
         const int currentLayer = getViewParameters().Layer0;
         if (currentLayer + 1 < m_iceEngine->getMaxDepth()) {
@@ -832,44 +1606,8 @@ void EngineSimApplication::processEngineInput() {
         m_infoCluster->setLogMessage(msg);
     }
 
-    if (m_simulator->m_dyno.m_enabled) {
-        if (!m_simulator->m_dyno.m_hold) {
-            if (m_simulator->getFilteredDynoTorque() > units::torque(1.0, units::ft_lb)) {
-                m_dynoSpeed += units::rpm(500) * dt;
-            }
-            else {
-                m_dynoSpeed *= (1 / (1 + dt));
-            }
-
-            if (m_dynoSpeed > m_iceEngine->getRedline()) {
-                m_simulator->m_dyno.m_enabled = false;
-                m_dynoSpeed = units::rpm(0);
-            }
-        }
-    }
-    else {
-        if (!m_simulator->m_dyno.m_hold) {
-            m_dynoSpeed = units::rpm(0);
-        }
-    }
-
-    m_dynoSpeed = clamp(m_dynoSpeed, m_iceEngine->getDynoMinSpeed(), m_iceEngine->getDynoMaxSpeed());
-    m_simulator->m_dyno.m_rotationSpeed = m_dynoSpeed;
-
     const bool prevStarterEnabled = m_simulator->m_starterMotor.m_enabled;
-    if (m_engine.IsKeyDown(ysKey::Code::S)) {
-        m_simulator->m_starterMotor.m_enabled = true;
-    }
-    else {
-        m_simulator->m_starterMotor.m_enabled = false;
-    }
-
-    if (prevStarterEnabled != m_simulator->m_starterMotor.m_enabled) {
-        const std::string msg = m_simulator->m_starterMotor.m_enabled
-            ? "STARTER ENABLED"
-            : "STARTER DISABLED";
-        m_infoCluster->setLogMessage(msg);
-    }
+    bool starterPressed = m_engine.IsKeyDown(ysKey::Code::S);
 
     if (m_engine.ProcessKeyDown(ysKey::Code::A)) {
         m_simulator->getEngine()->getIgnitionModule()->m_enabled =
@@ -882,21 +1620,10 @@ void EngineSimApplication::processEngineInput() {
     }
 
     if (m_engine.ProcessKeyDown(ysKey::Code::Up)) {
-        m_simulator->getTransmission()->changeGear(m_simulator->getTransmission()->getGear() + 1);
-
-        m_infoCluster->setLogMessage(
-            "UPSHIFTED TO " + std::to_string(m_simulator->getTransmission()->getGear() + 1));
+        shiftGear(1);
     }
     else if (m_engine.ProcessKeyDown(ysKey::Code::Down)) {
-        m_simulator->getTransmission()->changeGear(m_simulator->getTransmission()->getGear() - 1);
-
-        if (m_simulator->getTransmission()->getGear() != -1) {
-            m_infoCluster->setLogMessage(
-                "DOWNSHIFTED TO " + std::to_string(m_simulator->getTransmission()->getGear() + 1));
-        }
-        else {
-            m_infoCluster->setLogMessage("SHIFTED TO NEUTRAL");
-        }
+        shiftGear(-1);
     }
 
     if (m_engine.IsKeyDown(ysKey::Code::T)) {
@@ -911,6 +1638,198 @@ void EngineSimApplication::processEngineInput() {
     }
     else if (!m_engine.IsKeyDown(ysKey::Code::Y)) {
         m_targetClutchPressure = 1.0;
+    }
+
+    // Analog controller & face button inputs (throttle, brake, clutch, shifting, starter, dyno, ignition)
+    if (m_controller != nullptr) {
+        const double throttleAxis = normalizeControllerTrigger(
+            SDL_GameControllerGetAxis(m_controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+        const double brakeAxis = normalizeControllerTrigger(
+            SDL_GameControllerGetAxis(m_controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
+        const double clutchAxis = std::abs(normalizeControllerAxis(
+            SDL_GameControllerGetAxis(m_controller, SDL_CONTROLLER_AXIS_LEFTY),
+            ControllerStickDeadzone));
+        const double shiftAxis = normalizeControllerAxis(
+            SDL_GameControllerGetAxis(m_controller, SDL_CONTROLLER_AXIS_RIGHTY),
+            ControllerStickDeadzone);
+
+        if (throttleAxis > 0.0) {
+            m_targetSpeedSetting = std::max(m_targetSpeedSetting, throttleAxis);
+        }
+
+        if (brakeAxis > 0.0) {
+            m_targetBrakePressure = std::max(m_targetBrakePressure, brakeAxis);
+        }
+
+        if (clutchAxis > 0.0) {
+            const double controllerClutchPressure = 1.0 - clutchAxis;
+            m_targetClutchPressure = std::min(m_targetClutchPressure, controllerClutchPressure);
+        }
+
+        if (shiftAxis <= -AnalogShiftEngageThreshold && m_analogShiftState != 1) {
+            shiftGear(1);
+            m_analogShiftState = 1;
+        }
+        else if (shiftAxis >= AnalogShiftEngageThreshold && m_analogShiftState != -1) {
+            shiftGear(-1);
+            m_analogShiftState = -1;
+        }
+        else if (std::abs(shiftAxis) < AnalogShiftReleaseThreshold) {
+            m_analogShiftState = 0;
+        }
+
+        const bool controllerRightBumper =
+            SDL_GameControllerGetButton(m_controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;
+        const bool controllerLeftBumper =
+            SDL_GameControllerGetButton(m_controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != 0;
+
+        if (controllerRightBumper && !m_prevControllerRightBumper) {
+            shiftGear(1);
+        }
+        else if (controllerLeftBumper && !m_prevControllerLeftBumper) {
+            shiftGear(-1);
+        }
+
+        m_prevControllerRightBumper = controllerRightBumper;
+        m_prevControllerLeftBumper = controllerLeftBumper;
+
+        // Face buttons: A = Starter (hold), Y = Dyno toggle, X = Ignition toggle, B = Dyno hold toggle
+        if (SDL_GameControllerGetButton(m_controller, SDL_CONTROLLER_BUTTON_A) != 0) {
+            starterPressed = true;
+        }
+
+        const bool dynoBtn =
+            SDL_GameControllerGetButton(m_controller, SDL_CONTROLLER_BUTTON_Y) != 0;
+        if (dynoBtn && !m_prevControllerDynoButton) {
+            m_simulator->m_dyno.m_enabled = !m_simulator->m_dyno.m_enabled;
+            m_infoCluster->setLogMessage(
+                m_simulator->m_dyno.m_enabled ? "DYNOMOMETER ENABLED" : "DYNOMOMETER DISABLED");
+        }
+        m_prevControllerDynoButton = dynoBtn;
+
+        const bool ignitionBtn =
+            SDL_GameControllerGetButton(m_controller, SDL_CONTROLLER_BUTTON_X) != 0;
+        if (ignitionBtn && !m_prevControllerIgnitionButton && m_simulator->getEngine() != nullptr) {
+            auto *im = m_simulator->getEngine()->getIgnitionModule();
+            im->m_enabled = !im->m_enabled;
+            m_infoCluster->setLogMessage(im->m_enabled ? "IGNITION ENABLED" : "IGNITION DISABLED");
+        }
+        m_prevControllerIgnitionButton = ignitionBtn;
+
+        const bool holdBtn =
+            SDL_GameControllerGetButton(m_controller, SDL_CONTROLLER_BUTTON_B) != 0;
+        if (holdBtn && !m_prevControllerHoldButton) {
+            m_simulator->m_dyno.m_hold = !m_simulator->m_dyno.m_hold;
+            const std::string msg = m_simulator->m_dyno.m_hold
+                ? (m_simulator->m_dyno.m_enabled ? "HOLD ENABLED" : "HOLD ON STANDBY [ENABLE DYNO. FOR HOLD]")
+                : "HOLD DISABLED";
+            m_infoCluster->setLogMessage(msg);
+        }
+        m_prevControllerHoldButton = holdBtn;
+    }
+    else if (m_joystick != nullptr) {
+        const int numAxes = SDL_JoystickNumAxes(m_joystick);
+        const double throttleAxis = (numAxes > 2)
+            ? normalizeUnipolarJoystickAxis(SDL_JoystickGetAxis(m_joystick, 2))
+            : 0.0;
+        const double brakeAxis = (numAxes > 3)
+            ? normalizeUnipolarJoystickAxis(SDL_JoystickGetAxis(m_joystick, 3))
+            : 0.0;
+        const double clutchAxis = (numAxes > 1)
+            ? std::abs(normalizeControllerAxis(SDL_JoystickGetAxis(m_joystick, 1), ControllerStickDeadzone))
+            : 0.0;
+        const double shiftAxis = (numAxes > 4)
+            ? normalizeControllerAxis(SDL_JoystickGetAxis(m_joystick, 4), ControllerStickDeadzone)
+            : ((numAxes > 0)
+                ? normalizeControllerAxis(SDL_JoystickGetAxis(m_joystick, 0), ControllerStickDeadzone)
+                : 0.0);
+
+        if (throttleAxis > 0.0) {
+            m_targetSpeedSetting = std::max(m_targetSpeedSetting, throttleAxis);
+        }
+
+        if (brakeAxis > 0.0) {
+            m_targetBrakePressure = std::max(m_targetBrakePressure, brakeAxis);
+        }
+
+        if (clutchAxis > 0.0) {
+            m_targetClutchPressure = std::min(m_targetClutchPressure, 1.0 - clutchAxis);
+        }
+
+        if (shiftAxis <= -AnalogShiftEngageThreshold && m_analogShiftState != 1) {
+            shiftGear(1);
+            m_analogShiftState = 1;
+        }
+        else if (shiftAxis >= AnalogShiftEngageThreshold && m_analogShiftState != -1) {
+            shiftGear(-1);
+            m_analogShiftState = -1;
+        }
+        else if (std::abs(shiftAxis) < AnalogShiftReleaseThreshold) {
+            m_analogShiftState = 0;
+        }
+
+        const int numButtons = SDL_JoystickNumButtons(m_joystick);
+        const bool rightBtn = (numButtons > 5) && (SDL_JoystickGetButton(m_joystick, 5) != 0);
+        const bool leftBtn = (numButtons > 4) && (SDL_JoystickGetButton(m_joystick, 4) != 0);
+
+        if (rightBtn && !m_prevControllerRightBumper) {
+            shiftGear(1);
+        }
+        else if (leftBtn && !m_prevControllerLeftBumper) {
+            shiftGear(-1);
+        }
+
+        m_prevControllerRightBumper = rightBtn;
+        m_prevControllerLeftBumper = leftBtn;
+
+        if (numButtons > 0 && SDL_JoystickGetButton(m_joystick, 0) != 0) {
+            starterPressed = true;
+        }
+
+        const bool dynoBtn = (numButtons > 3) && (SDL_JoystickGetButton(m_joystick, 3) != 0);
+        if (dynoBtn && !m_prevControllerDynoButton) {
+            m_simulator->m_dyno.m_enabled = !m_simulator->m_dyno.m_enabled;
+            m_infoCluster->setLogMessage(
+                m_simulator->m_dyno.m_enabled ? "DYNOMOMETER ENABLED" : "DYNOMOMETER DISABLED");
+        }
+        m_prevControllerDynoButton = dynoBtn;
+
+        const bool ignitionBtn = (numButtons > 2) && (SDL_JoystickGetButton(m_joystick, 2) != 0);
+        if (ignitionBtn && !m_prevControllerIgnitionButton && m_simulator->getEngine() != nullptr) {
+            auto *im = m_simulator->getEngine()->getIgnitionModule();
+            im->m_enabled = !im->m_enabled;
+            m_infoCluster->setLogMessage(im->m_enabled ? "IGNITION ENABLED" : "IGNITION DISABLED");
+        }
+        m_prevControllerIgnitionButton = ignitionBtn;
+
+        const bool holdBtn = (numButtons > 1) && (SDL_JoystickGetButton(m_joystick, 1) != 0);
+        if (holdBtn && !m_prevControllerHoldButton) {
+            m_simulator->m_dyno.m_hold = !m_simulator->m_dyno.m_hold;
+            const std::string msg = m_simulator->m_dyno.m_hold
+                ? (m_simulator->m_dyno.m_enabled ? "HOLD ENABLED" : "HOLD ON STANDBY [ENABLE DYNO. FOR HOLD]")
+                : "HOLD DISABLED";
+            m_infoCluster->setLogMessage(msg);
+        }
+        m_prevControllerHoldButton = holdBtn;
+    }
+
+    m_simulator->m_starterMotor.m_enabled = starterPressed;
+    if (prevStarterEnabled != m_simulator->m_starterMotor.m_enabled) {
+        m_infoCluster->setLogMessage(
+            m_simulator->m_starterMotor.m_enabled ? "STARTER ENABLED" : "STARTER DISABLED");
+    }
+
+    if (std::abs(prevTargetThrottle - m_targetSpeedSetting) > 0.005) {
+        m_infoCluster->setLogMessage("Speed control set to " + std::to_string(m_targetSpeedSetting));
+    }
+
+    m_speedSetting = m_targetSpeedSetting * 0.5 + 0.5 * m_speedSetting;
+    m_iceEngine->setSpeedControl(m_speedSetting);
+
+    m_targetBrakePressure = clamp(m_targetBrakePressure);
+    m_brakePressure = m_targetBrakePressure * 0.5 + 0.5 * m_brakePressure;
+    if (m_vehicle != nullptr) {
+        m_vehicle->setBrakePressure(m_brakePressure);
     }
 
     m_targetClutchPressure = clamp(m_targetClutchPressure);
@@ -934,6 +1853,9 @@ void EngineSimApplication::renderScene() {
 
     const int screenWidth = m_engine.GetGameWindow()->GetGameWidth();
     const int screenHeight = m_engine.GetGameWindow()->GetGameHeight();
+    if (screenWidth <= 0 || screenHeight <= 0) {
+        return;
+    }
     const float aspectRatio = screenWidth / (float)screenHeight;
 
     const Point cameraPos = m_engineView->getCameraPosition();
@@ -1008,6 +1930,10 @@ void EngineSimApplication::renderScene() {
         m_loadSimulationCluster->setVisible(false);
         m_mixerCluster->setVisible(false);
         m_infoCluster->setVisible(false);
+    }
+
+    if (m_engineView->m_bounds.width() <= 0.0f || m_engineView->m_bounds.height() <= 0.0f) {
+        return;
     }
 
     const float cameraAspectRatio =

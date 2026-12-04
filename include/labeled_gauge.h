@@ -18,6 +18,8 @@ class LabeledGauge : public UiElement {
         virtual void update(float dt);
         virtual void render();
 
+        inline void setMouseHoverEnabled(bool enabled) { m_checkMouse = enabled; }
+
         Gauge *m_gauge;
         std::string m_title;
 

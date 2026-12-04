@@ -26,7 +26,14 @@
 #include "delta.h"
 #include "dtv.h"
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <vector>
+
+struct _SDL_GameController;
+struct _SDL_Joystick;
 
 class EngineSimApplication {
     private:
@@ -88,10 +95,30 @@ class EngineSimApplication {
         InfoCluster *getInfoCluster() { return m_infoCluster; }
         ApplicationSettings* getAppSettings() { return &m_applicationSettings; }
 
+        void requestLoadEngine();
+        void requestLoadTheme();
+        void requestReload();
+        void requestExit();
+
     protected:
         void loadScript();
+        void reloadActiveScript();
+        bool compileConfiguredScript(
+            const std::string &enginePath,
+            const std::string &themePath,
+            Engine **engine,
+            Vehicle **vehicle,
+            Transmission **transmission);
+        void startFileDialogAsync(bool isTheme);
+        void processPendingUiActions();
         void processEngineInput();
         void renderScene();
+        void startPhysicsThread();
+        void stopPhysicsThread();
+        void physicsThreadLoop();
+        void openControllerIfAvailable();
+        void closeController();
+        void shiftGear(int delta);
 
         void refreshUserInterface();
 
@@ -101,7 +128,38 @@ class EngineSimApplication {
 
         double m_clutchPressure = 1.0;
         double m_targetClutchPressure = 1.0;
+        double m_brakePressure = 0.0;
+        double m_targetBrakePressure = 0.0;
+        double m_simulationSpeed = 1.0;
         int m_lastMouseWheel = 0;
+        struct _SDL_GameController *m_controller = nullptr;
+        struct _SDL_Joystick *m_joystick = nullptr;
+        bool m_controllerSubsystemActive = false;
+        bool m_prevControllerLeftBumper = false;
+        bool m_prevControllerRightBumper = false;
+        bool m_prevControllerDynoButton = false;
+        bool m_prevControllerIgnitionButton = false;
+        bool m_prevControllerHoldButton = false;
+        int m_analogShiftState = 0;
+
+        std::string m_selectedEnginePath;
+        std::string m_selectedThemePath;
+
+        std::atomic<bool> m_reloadRequested{ false };
+        std::atomic<bool> m_exitRequested{ false };
+        std::atomic<bool> m_dialogOpen{ false };
+        std::thread m_dialogThread;
+        std::mutex m_dialogMutex;
+        bool m_dialogCompleted = false;
+        bool m_dialogIsTheme = false;
+        std::string m_dialogResultPath;
+
+        std::thread m_physicsThread;
+        std::atomic<bool> m_physicsRunning{ false };
+        std::atomic<bool> m_renderWaiting{ false };
+        std::atomic<int> m_physicsStepRequest{ 0 };
+        std::mutex m_simulationMutex;
+        std::condition_variable m_simulationCv;
 
     protected:
         virtual void initialize();

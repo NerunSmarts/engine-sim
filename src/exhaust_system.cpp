@@ -51,6 +51,7 @@ void ExhaustSystem::initialize(const Parameters &params) {
     m_impulseResponse = params.impulseResponse;
     m_length = params.length;
     m_primaryTubeLength = params.primaryTubeLength;
+    m_drivenByTurbo = false;
 }
 
 void ExhaustSystem::destroy() {
@@ -58,23 +59,28 @@ void ExhaustSystem::destroy() {
 }
 
 void ExhaustSystem::process(double dt) {
-    GasSystem::Mix airMix;
-    airMix.p_fuel = 0;
-    airMix.p_inert = 1.0;
-    airMix.p_o2 = 0.0;
+    if (!m_drivenByTurbo) {
+        GasSystem::Mix airMix;
+        airMix.p_fuel = 0;
+        airMix.p_inert = 1.0;
+        airMix.p_o2 = 0.0;
 
-    m_atmosphere.reset(units::pressure(1.0, units::atm), units::celcius(25.0), airMix);
-    GasSystem::FlowParameters flowParams;
-    flowParams.crossSectionArea_0 = m_collectorCrossSectionArea;
-    flowParams.crossSectionArea_1 = units::area(10, units::m2);
-    flowParams.direction_x = 1.0;
-    flowParams.direction_y = 0.0;
-    flowParams.dt = dt;
-    flowParams.system_0 = &m_atmosphere;
-    flowParams.system_1 = &m_system;
-    flowParams.k_flow = m_outletFlowRate;
+        m_atmosphere.reset(units::pressure(1.0, units::atm), units::celcius(25.0), airMix);
+        GasSystem::FlowParameters flowParams;
+        flowParams.crossSectionArea_0 = m_collectorCrossSectionArea;
+        flowParams.crossSectionArea_1 = units::area(10, units::m2);
+        flowParams.direction_x = 1.0;
+        flowParams.direction_y = 0.0;
+        flowParams.dt = dt;
+        flowParams.system_0 = &m_atmosphere;
+        flowParams.system_1 = &m_system;
+        flowParams.k_flow = m_outletFlowRate;
 
-    m_flow = m_system.flow(flowParams);
+        m_flow = m_system.flow(flowParams);
+    }
+    else {
+        m_flow = 0.0;
+    }
 
     m_system.dissipateExcessVelocity();
     m_system.updateVelocity(dt, m_velocityDecay);

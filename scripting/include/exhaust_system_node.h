@@ -34,6 +34,7 @@ namespace es_script {
             addInput("primary_flow_rate", &m_parameters.primaryFlowRate);
             addInput("audio_volume", &m_parameters.audioVolume);
             addInput("velocity_decay", &m_parameters.velocityDecay);
+            addInput("backflow_atmospheric_mixing", &m_unusedBackflowMixing);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
 
             ObjectReferenceNode<ExhaustSystemNode>::registerInputs();
@@ -48,6 +49,7 @@ namespace es_script {
 
         ImpulseResponseNode *m_impulseResponse = nullptr;
         ExhaustSystem::Parameters m_parameters;
+        double m_unusedBackflowMixing = 0.0;
     };
 
 } /* namespace es_script */

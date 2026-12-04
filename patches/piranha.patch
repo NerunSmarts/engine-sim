@@ -1,0 +1,163 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 92eeaa70..4926e753 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -45,7 +45,9 @@ bison_target(
+ add_flex_bison_dependency(lexer parser)
+ 
+ include_directories(${CMAKE_CURRENT_BINARY_DIR})
+-include_directories(dependencies/libraries/flex/include)
++if (WIN32)
++    include_directories(dependencies/libraries/flex/include)
++endif ()
+ include_directories(include)
+ 
+ set(Boost_USE_STATIC_LIBS ON)
+diff --git a/include/ir_value_constant.h b/include/ir_value_constant.h
+index 82ebbefe..9bab17df 100644
+--- a/include/ir_value_constant.h
++++ b/include/ir_value_constant.h
+@@ -45,10 +45,9 @@ namespace piranha {
+         }
+ 
+         template <typename _T>
+-        const _T validateData(const _T &data, bool recordErrors = false) { return data; }
++        const _T validateData(const _T &data, bool recordErrors = false) { (void)recordErrors; return data; }
+ 
+-        template <>
+-        const piranha::native_string validateData<piranha::native_string>(const piranha::native_string &data, bool recordErrors) {
++        const piranha::native_string validateData(const piranha::native_string &data, bool recordErrors = false) {
+             piranha::native_string res;
+             piranha::native_string::const_iterator it = data.begin();
+             while (it != data.end()) {
+diff --git a/include/language_rules.h b/include/language_rules.h
+index 9437964f..78764291 100644
+--- a/include/language_rules.h
++++ b/include/language_rules.h
+@@ -125,11 +125,7 @@ namespace piranha {
+         const ChannelType *resolveChannelType(const std::string &builtinName) const;
+ 
+         template <typename NativeType>
+-        std::string getLiteralBuiltinName() const { return ""; }
+-        template<> std::string getLiteralBuiltinName<piranha::native_bool>() const { return *m_literalRules.lookup(LiteralType::Boolean); }
+-        template<> std::string getLiteralBuiltinName<piranha::native_string>() const  { return *m_literalRules.lookup(LiteralType::String); }
+-        template<> std::string getLiteralBuiltinName<piranha::native_int>() const  { return *m_literalRules.lookup(LiteralType::Integer); }
+-        template<> std::string getLiteralBuiltinName<piranha::native_float>() const { return *m_literalRules.lookup(LiteralType::Float); }
++        std::string getLiteralBuiltinName() const;
+ 
+         bool checkConversion(const ChannelType *input, const ChannelType *output) const;
+         Node *generateConversion(const ChannelType *input, const ChannelType *output);
+@@ -183,4 +179,17 @@ namespace piranha {
+ 
+ } /* namespace piranha */
+ 
++namespace piranha {
++
++    template <>
++    inline std::string LanguageRules::getLiteralBuiltinName<piranha::native_bool>() const { return *m_literalRules.lookup(LiteralType::Boolean); }
++    template <>
++    inline std::string LanguageRules::getLiteralBuiltinName<piranha::native_string>() const { return *m_literalRules.lookup(LiteralType::String); }
++    template <>
++    inline std::string LanguageRules::getLiteralBuiltinName<piranha::native_int>() const { return *m_literalRules.lookup(LiteralType::Integer); }
++    template <>
++    inline std::string LanguageRules::getLiteralBuiltinName<piranha::native_float>() const { return *m_literalRules.lookup(LiteralType::Float); }
++
++} /* namespace piranha */
++
+ #endif /* PIRANHA_LANGUAGE_RULES_H */
+diff --git a/include/memory_management.h b/include/memory_management.h
+index 75500615..b2d484b5 100644
+--- a/include/memory_management.h
++++ b/include/memory_management.h
+@@ -2,16 +2,17 @@
+ #define PIRANHA_MEMORY_MANAGEMENT_H
+ 
+ #include <assert.h>
++#include <cstdint>
+ 
+ namespace piranha {
+ 
+-    typedef unsigned __int64 mem_size;
++    typedef uint64_t mem_size;
+ 
+     constexpr mem_size KB = 1000;
+     constexpr mem_size MB = 1000 * KB;
+     constexpr mem_size GB = 1000 * MB;
+ 
+-#define CHECK_ALIGNMENT(pointer, required) assert((((unsigned __int64)((char *)(pointer))) % (required)) == 0)
++#define CHECK_ALIGNMENT(pointer, required) assert((((uint64_t)((char *)(pointer))) % (required)) == 0)
+ 
+ } /* namespace piranha */
+ 
+diff --git a/src/ir_compilation_unit.cpp b/src/ir_compilation_unit.cpp
+index 4caea6ac..10d882df 100644
+--- a/src/ir_compilation_unit.cpp
++++ b/src/ir_compilation_unit.cpp
+@@ -14,6 +14,28 @@
+ #include <cassert>
+ #include <sstream>
+ 
++namespace {
++std::string normalizeNewlines(std::istream &stream) {
++    const std::string raw(
++        (std::istreambuf_iterator<char>(stream)),
++        std::istreambuf_iterator<char>());
++    std::string out;
++    out.reserve(raw.size());
++    for (size_t i = 0; i < raw.size(); ++i) {
++        if (raw[i] == '\r') {
++            if (i + 1 < raw.size() && raw[i + 1] == '\n') {
++                continue;
++            }
++            out.push_back('\n');
++        }
++        else {
++            out.push_back(raw[i]);
++        }
++    }
++    return out;
++}
++} /* namespace */
++
+ piranha::IrCompilationUnit::~IrCompilationUnit() {
+     /* void */
+ }
+@@ -37,12 +59,13 @@ piranha::IrCompilationUnit::ParseResult piranha::IrCompilationUnit::parseFile(
+ {
+     m_path = filename;
+     
+-    std::ifstream inFile(filename.toString());
++    std::ifstream inFile(filename.toString(), std::ios::in | std::ios::binary);
+     if (!inFile.good()) {
+         return ParseResult::IoError;
+     }
+ 
+-    return parseHelper(inFile);
++    std::istringstream normalized(normalizeNewlines(inFile));
++    return parseHelper(normalized);
+ }
+ 
+ piranha::IrCompilationUnit::ParseResult piranha::IrCompilationUnit::parse(
+@@ -59,7 +82,8 @@ piranha::IrCompilationUnit::ParseResult piranha::IrCompilationUnit::parse(
+         return ParseResult::IoError;
+     }
+ 
+-    return parseHelper(stream);
++    std::istringstream normalized(normalizeNewlines(stream));
++    return parseHelper(normalized);
+ }
+ 
+ void piranha::IrCompilationUnit::_checkInstantiation() {
+diff --git a/src/path.cpp b/src/path.cpp
+index 6e711184..68867fed 100644
+--- a/src/path.cpp
++++ b/src/path.cpp
+@@ -73,7 +73,7 @@ std::string piranha::Path::getStem() const {
+ }
+ 
+ bool piranha::Path::isAbsolute() const {
+-    return m_path->is_complete();
++    return m_path->is_absolute();
+ }
+ 
+ bool piranha::Path::exists() const {

@@ -1,0 +1,424 @@
+import "engine_sim.mr"
+
+units units()
+constants constants()
+impulse_response_library ir_lib()
+label cycle(2 * 360 * units.deg)
+
+private node wires {
+    output wire1: ignition_wire();
+    output wire2: ignition_wire();
+    output wire3: ignition_wire();
+    output wire4: ignition_wire();
+    output wire5: ignition_wire();
+    output wire6: ignition_wire();
+}
+
+private node rb26_head {
+    input intake_camshaft;
+    input exhaust_camshaft;
+    input chamber_volume: 57.1 * units.cc;
+    input intake_runner_volume: 155.0 * units.cc;
+    input intake_runner_cross_section_area: 1.75 * units.inch * 1.75 * units.inch;
+    input exhaust_runner_volume: 50.0 * units.cc;
+    input exhaust_runner_cross_section_area: 1.35 * units.inch * 1.35 * units.inch;
+
+    input flow_attenuation: 0.48;
+    input lift_scale: 1.0;
+    input flip_display: false;
+    alias output __out: head;
+
+    function intake_flow(50 * units.thou)
+    intake_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 54 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 108 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 160 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 210 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 245 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 266 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 278 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 285 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 288 * flow_attenuation)
+
+    function exhaust_flow(50 * units.thou)
+    exhaust_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 42 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 85 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 126 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 165 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 195 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 215 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 228 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 236 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 240 * flow_attenuation)
+
+    generic_cylinder_head head(
+        chamber_volume: chamber_volume,
+        intake_runner_volume: intake_runner_volume,
+        intake_runner_cross_section_area: intake_runner_cross_section_area,
+        exhaust_runner_volume: exhaust_runner_volume,
+        exhaust_runner_cross_section_area: exhaust_runner_cross_section_area,
+
+        intake_port_flow: intake_flow,
+        exhaust_port_flow: exhaust_flow,
+        valvetrain: standard_valvetrain(
+            intake_camshaft: intake_camshaft,
+            exhaust_camshaft: exhaust_camshaft
+        ),
+        flip_display: flip_display
+    )
+}
+
+private node rb26_camshaft {
+    input lobe_profile;
+    input intake_lobe_profile: lobe_profile;
+    input exhaust_lobe_profile: lobe_profile;
+    input lobe_separation: 114 * units.deg;
+    input intake_lobe_center: lobe_separation;
+    input exhaust_lobe_center: lobe_separation;
+    input advance: 0 * units.deg;
+    input base_radius: 15.5 * units.mm;
+
+    output intake_cam_0: _intake_cam_0;
+    output exhaust_cam_0: _exhaust_cam_0;
+
+    camshaft_parameters params(
+        advance: advance,
+        base_radius: base_radius
+    )
+
+    camshaft _intake_cam_0(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam_0(params, lobe_profile: exhaust_lobe_profile)
+
+    label rot(120 * units.deg)
+    label rot360(360 * units.deg)
+
+    // Firing order: 1-5-3-6-2-4 (CW I6)
+    _exhaust_cam_0
+        .add_lobe(rot360 - exhaust_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 - exhaust_lobe_center + 4 * rot) // 2
+        .add_lobe(rot360 - exhaust_lobe_center + 2 * rot) // 3
+        .add_lobe(rot360 - exhaust_lobe_center + 5 * rot) // 4
+        .add_lobe(rot360 - exhaust_lobe_center + 1 * rot) // 5
+        .add_lobe(rot360 - exhaust_lobe_center + 3 * rot) // 6
+    _intake_cam_0
+        .add_lobe(rot360 + intake_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 + intake_lobe_center + 4 * rot) // 2
+        .add_lobe(rot360 + intake_lobe_center + 2 * rot) // 3
+        .add_lobe(rot360 + intake_lobe_center + 5 * rot) // 4
+        .add_lobe(rot360 + intake_lobe_center + 1 * rot) // 5
+        .add_lobe(rot360 + intake_lobe_center + 3 * rot) // 6
+}
+
+private node turbulence_to_flame_speed_ratio {
+    alias output __out:
+        function(5.0)
+            .add_sample(0.0, 3.0)
+            .add_sample(5.0, 1.5 * 5.0)
+            .add_sample(10.0, 1.65 * 10.0)
+            .add_sample(15.0, 1.8 * 15.0)
+            .add_sample(20.0, 1.9 * 20.0)
+            .add_sample(25.0, 1.9 * 25.0)
+            .add_sample(30.0, 1.9 * 30.0)
+            .add_sample(35.0, 1.9 * 35.0)
+            .add_sample(40.0, 1.9 * 40.0)
+            .add_sample(45.0, 1.9 * 45.0);
+}
+
+public node nissan_rb26dett_i6 {
+    alias output __out: engine;
+
+    engine engine(
+        name: "Nissan RB26DETT (2.6L I6 Turbo)",
+        starter_torque: 140 * units.lb_ft,
+        starter_speed: 520 * units.rpm,
+        redline: 8000 * units.rpm,
+        fuel: fuel(
+            max_burning_efficiency: 0.94,
+            turbulence_to_flame_speed_ratio: turbulence_to_flame_speed_ratio()
+        ),
+        throttle_gamma: 2.0,
+        hf_gain: 0.01,
+        noise: 0.9,
+        jitter: 0.4,
+        simulation_frequency: 18000
+    )
+
+    wires wires()
+
+    label stroke(73.7 * units.mm)
+    label bore(86.0 * units.mm)
+    label rod_length(121.5 * units.mm)
+    label rod_mass(540.0 * units.g)
+    label compression_height(30.0 * units.mm)
+    label crank_mass(18.5 * units.kg)
+    label flywheel_mass(8.5 * units.kg)
+    label flywheel_radius(5.8 * units.inch)
+
+    label crank_moment(
+        disk_moment_of_inertia(mass: crank_mass, radius: stroke / 2)
+    )
+    label flywheel_moment(
+        disk_moment_of_inertia(mass: flywheel_mass, radius: flywheel_radius)
+    )
+    label other_moment(
+        disk_moment_of_inertia(mass: 4.0 * units.kg, radius: 5.5 * units.cm)
+    )
+
+    crankshaft c0(
+        throw: stroke / 2,
+        flywheel_mass: flywheel_mass,
+        mass: crank_mass,
+        friction_torque: 4.0 * units.lb_ft,
+        moment_of_inertia:
+            crank_moment + flywheel_moment + other_moment,
+        position_x: 0.0,
+        position_y: 0.0,
+        tdc: constants.pi / 2
+    )
+
+    rod_journal rj0(angle: 0.0 * units.deg)
+    rod_journal rj1(angle: 120.0 * units.deg)
+    rod_journal rj2(angle: 240.0 * units.deg)
+    rod_journal rj3(angle: 240.0 * units.deg)
+    rod_journal rj4(angle: 120.0 * units.deg)
+    rod_journal rj5(angle: 0.0 * units.deg)
+    c0
+        .add_rod_journal(rj0)
+        .add_rod_journal(rj1)
+        .add_rod_journal(rj2)
+        .add_rod_journal(rj3)
+        .add_rod_journal(rj4)
+        .add_rod_journal(rj5)
+
+    piston_parameters piston_params(
+        mass: 410.0 * units.g,
+        compression_height: compression_height,
+        wrist_pin_position: 0.0,
+        displacement: 0.0
+    )
+
+    connecting_rod_parameters cr_params(
+        mass: rod_mass,
+        moment_of_inertia: rod_moment_of_inertia(
+            mass: rod_mass,
+            length: rod_length
+        ),
+        center_of_mass: 0.0,
+        length: rod_length
+    )
+
+    intake intake(
+        plenum_volume: 2.6 * units.L,
+        plenum_cross_section_area: 22.0 * units.cm2,
+        intake_flow_rate: k_carb(700.0),
+        runner_flow_rate: k_carb(220.0),
+        runner_length: 8.5 * units.inch,
+        idle_flow_rate: k_carb(0.0),
+        idle_throttle_plate_position: 0.9979,
+        velocity_decay: 0.7
+    )
+
+    exhaust_system_parameters es_params(
+        outlet_flow_rate: k_carb(1150.0),
+        primary_tube_length: 14.0 * units.inch,
+        primary_flow_rate: k_carb(390.0),
+        velocity_decay: 1.0
+    )
+
+    exhaust_system exhaust0(
+        es_params,
+        length: 620 * units.mm,
+        audio_volume: 0.013,
+        impulse_response: ir_lib.minimal_muffling_02
+    )
+    exhaust_system exhaust1(
+        es_params,
+        length: 640 * units.mm,
+        audio_volume: 0.013,
+        impulse_response: ir_lib.minimal_muffling_02
+    )
+
+    cylinder_bank_parameters bank_params(
+        bore: bore,
+        deck_height: stroke / 2 + rod_length + compression_height
+    )
+
+    label spacing(94.0 * units.mm)
+
+    cylinder_bank b0(bank_params, angle: 0.0 * units.deg)
+    b0
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire1,
+            primary_length: spacing * 2.5,
+            sound_attenuation: 0.95
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire2,
+            primary_length: spacing * 1.5,
+            sound_attenuation: 0.96
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj2,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire3,
+            primary_length: spacing * 0.5,
+            sound_attenuation: 0.97
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj3,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire4,
+            primary_length: spacing * 0.5,
+            sound_attenuation: 0.98
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj4,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire5,
+            primary_length: spacing * 1.5,
+            sound_attenuation: 0.96
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj5,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire6,
+            primary_length: spacing * 2.5,
+            sound_attenuation: 0.95
+        )
+        .set_cylinder_head(
+            rb26_head(
+                intake_camshaft: camshaft.intake_cam_0,
+                exhaust_camshaft: camshaft.exhaust_cam_0
+            )
+        )
+
+    engine.add_cylinder_bank(b0)
+    engine.add_crankshaft(c0)
+
+    turbocharger turbo(
+        turbine_diameter: 60.0 * units.mm,
+        compressor_diameter: 63.0 * units.mm,
+        rotor_inertia: 0.00028,
+        compressor_efficiency: 0.76,
+        turbine_efficiency: 0.75,
+        turbine_flow_rate: k_carb(325.0),
+        wastegate_flow_rate: k_carb(980.0),
+        compressor_flow_rate: k_carb(900.0),
+        max_boost: 15.5 * units.psi,
+        wastegate_gain: 2.0 * units.psi,
+        bov_threshold: 1.5 * units.psi,
+        intercooler_effectiveness: 0.80
+    )
+    turbo
+        .add_exhaust_system(exhaust0)
+        .add_exhaust_system(exhaust1)
+    engine.add_turbocharger(turbocharger: turbo, intake: intake)
+
+    harmonic_cam_lobe intake_lobe(
+        duration_at_50_thou: 224 * units.deg,
+        gamma: 1.2,
+        lift: 9.8 * units.mm,
+        steps: 100
+    )
+
+    harmonic_cam_lobe exhaust_lobe(
+        duration_at_50_thou: 226 * units.deg,
+        gamma: 1.2,
+        lift: 9.8 * units.mm,
+        steps: 100
+    )
+
+    rb26_camshaft camshaft(
+        lobe_profile: "N/A",
+        intake_lobe_profile: intake_lobe,
+        exhaust_lobe_profile: exhaust_lobe,
+        intake_lobe_center: 114 * units.deg,
+        exhaust_lobe_center: 112 * units.deg,
+        base_radius: 15.5 * units.mm
+    )
+
+    function timing_curve(1000 * units.rpm)
+    timing_curve
+        .add_sample(0000 * units.rpm, 14 * units.deg)
+        .add_sample(1000 * units.rpm, 16 * units.deg)
+        .add_sample(2000 * units.rpm, 25 * units.deg)
+        .add_sample(3000 * units.rpm, 32 * units.deg)
+        .add_sample(4000 * units.rpm, 38 * units.deg)
+        .add_sample(5000 * units.rpm, 40 * units.deg)
+        .add_sample(6000 * units.rpm, 40 * units.deg)
+        .add_sample(7000 * units.rpm, 40 * units.deg)
+        .add_sample(8000 * units.rpm, 40 * units.deg)
+
+    ignition_module ignition_module(
+        timing_curve: timing_curve,
+        rev_limit: 8200 * units.rpm,
+        limiter_duration: 0.10
+    )
+    ignition_module
+        .connect_wire(wires.wire1, (0.0 / 6.0) * cycle)
+        .connect_wire(wires.wire5, (1.0 / 6.0) * cycle)
+        .connect_wire(wires.wire3, (2.0 / 6.0) * cycle)
+        .connect_wire(wires.wire6, (3.0 / 6.0) * cycle)
+        .connect_wire(wires.wire2, (4.0 / 6.0) * cycle)
+        .connect_wire(wires.wire4, (5.0 / 6.0) * cycle)
+
+    engine.add_ignition_module(ignition_module)
+}
+
+label car_mass(1560 * units.kg)
+
+private node r34_gtr {
+    alias output __out:
+        vehicle(
+            mass: car_mass,
+            drag_coefficient: 0.34,
+            cross_sectional_area: (70.3 * units.inch) * (53.5 * units.inch),
+            diff_ratio: 3.545,
+            tire_radius: 13.0 * units.inch,
+            rolling_resistance: 0.015 * car_mass * 9.81
+        );
+}
+
+private node getrag_6spd {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 650 * units.lb_ft
+        )
+        .add_gear(3.827)
+        .add_gear(2.360)
+        .add_gear(1.685)
+        .add_gear(1.312)
+        .add_gear(1.000)
+        .add_gear(0.793);
+}
+
+public node main {
+    set_engine(nissan_rb26dett_i6())
+    set_vehicle(r34_gtr())
+    set_transmission(getrag_6spd())
+}

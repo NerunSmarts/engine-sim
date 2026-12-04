@@ -53,6 +53,7 @@ void CombustionChamber::initialize(const Parameters &params) {
 
     m_pistonSpeed = new double[StateSamples];
     m_pressure = new double[StateSamples];
+    m_pistonSpeedSum = 0.0;
     for (int i = 0; i < StateSamples; ++i) {
         m_pistonSpeed[i] = 0;
         m_pressure[i] = 0;
@@ -69,6 +70,11 @@ void CombustionChamber::initialize(const Parameters &params) {
     m_cylinderWidthApproximation = std::sqrt(m_cylinderCrossSectionSurfaceArea);
 
     const double height = getVolume() / m_cylinderCrossSectionSurfaceArea;
+    m_cachedVolume = getVolume();
+    m_cachedCylinderHeight = height;
+    m_cachedCylinderSurfaceArea =
+        height * constants::pi * m_head->getCylinderBank()->getBore()
+        + m_cylinderCrossSectionSurfaceArea * 2;
     m_system.setGeometry(
         m_cylinderWidthApproximation,
         height,
@@ -139,13 +145,7 @@ double CombustionChamber::pistonSpeed() const {
 }
 
 double CombustionChamber::calculateMeanPistonSpeed() const {
-    double avg = 0;
-    for (int i = 0; i < StateSamples; ++i) {
-        avg += m_pistonSpeed[i];
-    }
-
-    avg /= StateSamples;
-    return avg;
+    return m_pistonSpeedSum / StateSamples;
 }
 
 double CombustionChamber::calculateFiringPressure() const {
@@ -224,7 +224,13 @@ void CombustionChamber::ignite() {
 }
 
 void CombustionChamber::update(double dt) {
-    m_system.setVolume(getVolume());
+    const double vol = getVolume();
+    m_cachedVolume = vol;
+    m_cachedCylinderHeight = vol / m_cylinderCrossSectionSurfaceArea;
+    m_cachedCylinderSurfaceArea =
+        m_cachedCylinderHeight * constants::pi * m_head->getCylinderBank()->getBore()
+        + m_cylinderCrossSectionSurfaceArea * 2;
+    m_system.setVolume(vol);
 
     updateCycleStates();
 
@@ -233,25 +239,13 @@ void CombustionChamber::update(double dt) {
 }
 
 void CombustionChamber::flow(double dt) {
-    if (m_system.temperature() > m_peakTemperature) {
-        m_peakTemperature = m_system.temperature();
-    }
+    flowManifolds(dt);
+    flowCylinderLocal(dt);
+}
 
-    const double volume = getVolume();
-    const double cylinderHeight = volume / m_cylinderCrossSectionSurfaceArea;
-    const double cylinderSurfaceArea =
-        cylinderHeight * constants::pi * m_head->getCylinderBank()->getBore()
-        + m_cylinderCrossSectionSurfaceArea * 2;
-
-    const double dT = units::celcius(90.0) - m_system.temperature();
-
-    m_system.changeEnergy(dT * cylinderSurfaceArea * 100 * dt);
-    m_system.flow(m_piston->getBlowbyK(), dt, m_crankcasePressure, units::celcius(25.0));
-
+void CombustionChamber::flowManifolds(double dt) {
     Intake *intake = m_head->getIntake(m_piston->getCylinderIndex());
     ExhaustSystem *exhaust = m_head->getExhaustSystem(m_piston->getCylinderIndex());
-
-    const double start_n = m_system.n();
 
     GasSystem::FlowParameters flowParams;
     flowParams.dt = dt;
@@ -266,30 +260,7 @@ void CombustionChamber::flow(double dt) {
     GasSystem::flow(flowParams);
 
     m_intakeRunnerAndManifold.dissipateExcessVelocity();
-
-    flowParams.k_flow = m_intakeFlowRate;
-    flowParams.crossSectionArea_0 = m_head->getIntakeRunnerCrossSectionArea();
-    flowParams.crossSectionArea_1 = volume / cylinderHeight;
-    flowParams.direction_x = 1.0;
-    flowParams.direction_y = 0.0;
-    flowParams.system_0 = &m_intakeRunnerAndManifold;
-    flowParams.system_1 = &m_system;
-    const double intakeFlow = GasSystem::flow(flowParams);
-
-    m_intakeRunnerAndManifold.dissipateExcessVelocity();
-    m_system.dissipateExcessVelocity();
-
-    flowParams.k_flow = m_exhaustFlowRate;
-    flowParams.crossSectionArea_0 = volume / cylinderHeight;
-    flowParams.crossSectionArea_1 = m_head->getExhaustRunnerCrossSectionArea();
-    flowParams.direction_x = 1.0;
-    flowParams.direction_y = 0.0;
-    flowParams.system_0 = &m_system;
-    flowParams.system_1 = &m_exhaustRunnerAndPrimary;
-    const double exhaustFlow = GasSystem::flow(flowParams);
-
-    m_system.dissipateExcessVelocity();
-    m_exhaustRunnerAndPrimary.dissipateExcessVelocity();
+    m_intakeRunnerAndManifold.updateVelocity(dt, intake->getVelocityDecay());
 
     flowParams.k_flow = m_primaryToCollectorFlowRate;
     flowParams.crossSectionArea_0 = m_head->getExhaustRunnerCrossSectionArea();
@@ -300,9 +271,62 @@ void CombustionChamber::flow(double dt) {
     flowParams.system_1 = exhaust->getSystem();
     GasSystem::flow(flowParams);
 
-    m_intakeRunnerAndManifold.updateVelocity(dt, intake->getVelocityDecay());
-    m_system.updateVelocity(dt, 0.5);
+    m_exhaustRunnerAndPrimary.dissipateExcessVelocity();
     m_exhaustRunnerAndPrimary.updateVelocity(dt, exhaust->getVelocityDecay());
+}
+
+void CombustionChamber::flowCylinderLocal(double dt) {
+    if (m_system.temperature() > m_peakTemperature) {
+        m_peakTemperature = m_system.temperature();
+    }
+
+    const double volume = m_cachedVolume;
+    const double cylinderHeight = m_cachedCylinderHeight;
+    const double cylinderSurfaceArea = m_cachedCylinderSurfaceArea;
+
+    const double dT = units::celcius(90.0) - m_system.temperature();
+
+    m_system.changeEnergy(dT * cylinderSurfaceArea * 100 * dt);
+    m_system.flow(m_piston->getBlowbyK(), dt, m_crankcasePressure, units::celcius(25.0));
+
+    GasSystem::FlowParameters flowParams;
+    flowParams.dt = dt;
+
+    double intakeFlow = 0.0;
+    if (m_intakeFlowRate > 0.0) {
+        flowParams.k_flow = m_intakeFlowRate;
+        flowParams.crossSectionArea_0 = m_head->getIntakeRunnerCrossSectionArea();
+        flowParams.crossSectionArea_1 = volume / cylinderHeight;
+        flowParams.direction_x = 1.0;
+        flowParams.direction_y = 0.0;
+        flowParams.system_0 = &m_intakeRunnerAndManifold;
+        flowParams.system_1 = &m_system;
+        intakeFlow = GasSystem::flow(flowParams);
+
+        if (intakeFlow != 0.0) {
+            m_intakeRunnerAndManifold.dissipateExcessVelocity();
+            m_system.dissipateExcessVelocity();
+        }
+    }
+
+    double exhaustFlow = 0.0;
+    if (m_exhaustFlowRate > 0.0) {
+        flowParams.k_flow = m_exhaustFlowRate;
+        flowParams.crossSectionArea_0 = volume / cylinderHeight;
+        flowParams.crossSectionArea_1 = m_head->getExhaustRunnerCrossSectionArea();
+        flowParams.direction_x = 1.0;
+        flowParams.direction_y = 0.0;
+        flowParams.system_0 = &m_system;
+        flowParams.system_1 = &m_exhaustRunnerAndPrimary;
+        exhaustFlow = GasSystem::flow(flowParams);
+
+        if (exhaustFlow != 0.0) {
+            m_system.dissipateExcessVelocity();
+            m_exhaustRunnerAndPrimary.dissipateExcessVelocity();
+        }
+    }
+
+    m_system.updateVelocity(dt, 0.5);
 
     if (std::abs(intakeFlow) > 1E-9 && m_lit) {
         m_lit = false;
@@ -397,7 +421,9 @@ void CombustionChamber::updateCycleStates() {
 
     const int i = (int)std::round((crankAngle / (4 * constants::pi)) * (StateSamples - 1.0));
 
-    m_pistonSpeed[i] = std::abs(pistonSpeed());
+    const double newSpeed = std::abs(pistonSpeed());
+    m_pistonSpeedSum += newSpeed - m_pistonSpeed[i];
+    m_pistonSpeed[i] = newSpeed;
     m_pressure[i] = m_system.pressure();
 }
 

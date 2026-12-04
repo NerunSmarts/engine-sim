@@ -1,0 +1,3467 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 15ffad10..8729f72e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,7 @@ set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER "cmake")
+ 
+ project(delta-studio)
+ 
+-set(CMAKE_CXX_STANDARD 11)
++set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/")
+ 
+ if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+@@ -49,14 +49,22 @@ include_directories(dependencies/libraries/vulkan/include)
+ # =========================================================
+ # SDL2
+ 
+-find_package(SDL2 REQUIRED)
+-find_package(SDL2_image REQUIRED)
+-include_directories(${SDL2_INCLUDE_DIRS} ${SDL2_IMAGE_INCLUDE_DIRS})
++find_package(PkgConfig QUIET)
++if (PkgConfig_FOUND)
++    pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
++    pkg_check_modules(SDL2_IMAGE REQUIRED IMPORTED_TARGET SDL2_image)
++    set(DELTA_SDL2_TARGETS PkgConfig::SDL2 PkgConfig::SDL2_IMAGE)
++else()
++    find_package(SDL2 REQUIRED)
++    find_package(SDL2_image REQUIRED)
++    include_directories(${SDL2_INCLUDE_DIRS} ${SDL2_IMAGE_INCLUDE_DIRS})
++    set(DELTA_SDL2_TARGETS ${SDL2_LIBRARY} ${SDL2_IMAGE_LIBRARIES})
++endif()
+ 
+ # =========================================================
+ # Boost
+ 
+-set(Boost_USE_STATIC_LIBS ON)
++set(Boost_USE_STATIC_LIBS OFF)
+ set(Boost_USE_MULTITHREADED ON)
+ set(Boost_USE_STATIC_RUNTIME OFF)
+ find_package(Boost 1.40 COMPONENTS filesystem REQUIRED)
+@@ -65,6 +73,57 @@ find_package(Boost 1.40 COMPONENTS filesystem REQUIRED)
+ # STB
+ 
+ include_directories(dependencies/libraries/stb)
++## Platform-specific sources collected here to avoid conditionals inside add_library
++set(PLATFORM_SOURCES "")
++if(NOT WIN32)
++    list(APPEND PLATFORM_SOURCES
++        src/yds_opengl_sdl_context.cpp
++        src/yds_sdl_audio_buffer.cpp
++        src/yds_sdl_audio_device.cpp
++        src/yds_sdl_audio_source.cpp
++        src/yds_sdl_audio_system.cpp
++        src/yds_sdl_audio_wave_file.cpp
++        src/yds_sdl_window_system.cpp
++        src/yds_sdl_input_system.cpp
++        src/yds_sdl_window.cpp
++        src/yds_vulkan_sdl_context.cpp
++    )
++endif()
++
++if(WIN32)
++    list(APPEND PLATFORM_SOURCES
++        src/yds_d3d10_context.cpp
++        src/yds_d3d10_device.cpp
++        src/yds_d3d10_gpu_buffer.cpp
++        src/yds_d3d10_input_layout.cpp
++        src/yds_d3d10_render_target.cpp
++        src/yds_d3d10_shader.cpp
++        src/yds_d3d10_shader_program.cpp
++        src/yds_d3d10_texture.cpp
++        src/yds_d3d11_context.cpp
++        src/yds_d3d11_device.cpp
++        src/yds_d3d11_gpu_buffer.cpp
++        src/yds_d3d11_input_layout.cpp
++        src/yds_d3d11_render_target.cpp
++        src/yds_d3d11_shader.cpp
++        src/yds_d3d11_shader_program.cpp
++        src/yds_d3d11_texture.cpp
++        src/yds_d3d11_utilities.cpp
++        src/yds_ds8_audio_buffer.cpp
++        src/yds_ds8_audio_source.cpp
++        src/yds_ds8_device.cpp
++        src/yds_ds8_system.cpp
++        src/yds_opengl_windows_context.cpp
++        src/yds_vulkan_windows_context.cpp
++        src/yds_windows_audio_wave_file.cpp
++        src/yds_windows_input_device.cpp
++        src/yds_windows_input_system.cpp
++        src/yds_windows_key_maps.cpp
++        src/yds_windows_monitor.cpp
++        src/yds_windows_window.cpp
++        src/yds_windows_window_system.cpp
++    )
++endif()
+ 
+ add_library(delta-core STATIC
+     # Source files
+@@ -90,29 +149,9 @@ add_library(delta-core STATIC
+     src/yds_breakdown_timer_channel.cpp
+     src/yds_color.cpp
+     src/yds_context_object.cpp
+-    src/yds_d3d10_context.cpp
+-    src/yds_d3d10_device.cpp
+-    src/yds_d3d10_gpu_buffer.cpp
+-    src/yds_d3d10_input_layout.cpp
+-    src/yds_d3d10_render_target.cpp
+-    src/yds_d3d10_shader.cpp
+-    src/yds_d3d10_shader_program.cpp
+-    src/yds_d3d10_texture.cpp
+-    src/yds_d3d11_context.cpp
+-    src/yds_d3d11_device.cpp
+-    src/yds_d3d11_gpu_buffer.cpp
+-    src/yds_d3d11_input_layout.cpp
+-    src/yds_d3d11_render_target.cpp
+-    src/yds_d3d11_shader.cpp
+-    src/yds_d3d11_shader_program.cpp
+-    src/yds_d3d11_texture.cpp
+-    src/yds_d3d11_utilities.cpp
+     src/yds_depth_buffer.cpp
+     src/yds_device.cpp
+-    src/yds_ds8_audio_buffer.cpp
+-    src/yds_ds8_audio_source.cpp
+-    src/yds_ds8_device.cpp
+-    src/yds_ds8_system.cpp
++    ${PLATFORM_SOURCES}
+     src/yds_dynamic_allocator.cpp
+     src/yds_error_handler.cpp
+     src/yds_error_system.cpp
+@@ -147,7 +186,6 @@ add_library(delta-core STATIC
+     src/yds_opengl_shader.cpp
+     src/yds_opengl_shader_program.cpp
+     src/yds_opengl_texture.cpp
+-    src/yds_opengl_windows_context.cpp
+     src/yds_rendering_context.cpp
+     src/yds_render_geometry_channel.cpp
+     src/yds_render_geometry_format.cpp
+@@ -169,15 +207,7 @@ add_library(delta-core STATIC
+     src/yds_vulkan_shader.cpp
+     src/yds_vulkan_shader_program.cpp
+     src/yds_vulkan_texture.cpp
+-    src/yds_vulkan_windows_context.cpp
+     src/yds_window.cpp
+-    src/yds_windows_audio_wave_file.cpp
+-    src/yds_windows_input_device.cpp
+-    src/yds_windows_input_system.cpp
+-    src/yds_windows_key_maps.cpp
+-    src/yds_windows_monitor.cpp
+-    src/yds_windows_window.cpp
+-    src/yds_windows_window_system.cpp
+     src/yds_window_event_handler.cpp
+     src/yds_window_system.cpp
+     src/yds_window_system_object.cpp
+@@ -271,7 +301,14 @@ add_library(delta-core STATIC
+     include/yds_opengl_shader.h
+     include/yds_opengl_shader_program.h
+     include/yds_opengl_texture.h
++    include/yds_opengl_sdl_context.h
+     include/yds_opengl_windows_context.h
++    include/yds_sdl_audio_buffer.h
++    include/yds_sdl_audio_device.h
++    include/yds_sdl_audio_source.h
++    include/yds_sdl_audio_system.h
++    include/yds_sdl_audio_wave_file.h
++    include/yds_sdl_input_system.h
+     include/yds_queue.h
+     include/yds_registry.h
+     include/yds_rendering_context.h
+@@ -298,6 +335,8 @@ add_library(delta-core STATIC
+     include/yds_vulkan_shader_program.h
+     include/yds_vulkan_texture.h
+     include/yds_vulkan_windows_context.h
++    include/yds_vulkan_sdl_context.h
++    include/yds_sdl_window.h
+     include/yds_window.h
+     include/yds_windows_audio_wave_file.h
+     include/yds_windows_input_device.h
+@@ -312,39 +351,55 @@ add_library(delta-core STATIC
+ 
+ 
+ target_link_libraries(delta-core PUBLIC
+-    # SDL
+-    ${SDL2_LIBRARY}
+-    ${SDL2_IMAGE_LIBRARIES}
++    # Common: Boost
++    Boost::filesystem
++)
+ 
+-    # D3DX
+-    d3d9
+-    d3d10
+-    d3d11
+-    ${D3DX_LIBS}/d3dx9.lib
+-    ${D3DX_LIBS}/d3dx9d.lib
+-    ${D3DX_LIBS}/d3dx10d.lib
+-    ${D3DX_LIBS}/d3dx10.lib
+-    ${D3DX_LIBS}/d3dx11.lib
+-    ${D3DX_LIBS}/d3dx11d.lib
+-    ${D3DX_LIBS}/d3dxof.lib
++# Platform-specific link libraries
++if (WIN32)
++    target_link_libraries(delta-core PUBLIC
++        # SDL
++        ${SDL2_LIBRARY}
++        ${SDL2_IMAGE_LIBRARIES}
+ 
+-    # DXGI
+-    ${DXGI_LIBS}/DxErr.lib
+-    ${DXGI_LIBS}/dxgi.lib
+-    ${DXGI_LIBS}/dxguid.lib
++        # D3DX
++        d3d9
++        d3d10
++        d3d11
++        ${D3DX_LIBS}/d3dx9.lib
++        ${D3DX_LIBS}/d3dx9d.lib
++        ${D3DX_LIBS}/d3dx10d.lib
++        ${D3DX_LIBS}/d3dx10.lib
++        ${D3DX_LIBS}/d3dx11.lib
++        ${D3DX_LIBS}/d3dx11d.lib
++        ${D3DX_LIBS}/d3dxof.lib
+ 
+-    # DirectSound
+-    ${DIRECT_SOUND_LIBS}/dsound.lib
++        # DXGI
++        ${DXGI_LIBS}/DxErr.lib
++        ${DXGI_LIBS}/dxgi.lib
++        ${DXGI_LIBS}/dxguid.lib
+ 
+-    # Vulkan
+-    ${VULKAN_LIBS}/vulkan-1.lib
++        # DirectSound
++        ${DIRECT_SOUND_LIBS}/dsound.lib
+ 
+-    # Boost
+-    Boost::filesystem
++        # Vulkan
++        ${VULKAN_LIBS}/vulkan-1.lib
+ 
+-    winmm
+-    OpenGL32
+-)
++        winmm
++        OpenGL32
++    )
++else()
++    find_package(Vulkan REQUIRED)
++    find_package(OpenGL REQUIRED)
++
++    target_link_libraries(delta-core PUBLIC
++        ${DELTA_SDL2_TARGETS}
++        OpenGL::GL
++        Vulkan::Vulkan
++        dl
++        pthread
++    )
++endif()
+ 
+ add_subdirectory(physics)
+ add_subdirectory(engines)
+diff --git a/demos/delta-basic-demo/src/main.cpp b/demos/delta-basic-demo/src/main.cpp
+index a5439a0b..97eed272 100644
+--- a/demos/delta-basic-demo/src/main.cpp
++++ b/demos/delta-basic-demo/src/main.cpp
+@@ -1,7 +1,8 @@
+-#include <Windows.h>
+-
+ #include "../include/demo_list.h"
+ 
++#if defined(_WIN32)
++#include <Windows.h>
++
+ int WINAPI WinMain(
+     _In_ HINSTANCE hInstance,
+     _In_opt_ HINSTANCE hPrevInstance,
+@@ -23,3 +24,20 @@ int WINAPI WinMain(
+ 
+     return 0;
+ }
++#else
++int main(int argc, char **argv) {
++    (void)argc;
++    (void)argv;
++
++    ysContextObject::DeviceAPI api = ysContextObject::DeviceAPI::OpenGL4_0;
++    delta_demo::DemoApplication::Demo demo =
++        delta_demo::DemoApplication::Demo::DeltaBasicDemo;
++
++    delta_demo::DemoApplication *app = delta_demo::CreateApplication(demo);
++    app->Initialize(nullptr, api);
++    app->Run();
++    app->Destroy();
++
++    return 0;
++}
++#endif
+diff --git a/dependencies/libraries/OpenGL/include/OpenGL.h b/dependencies/libraries/OpenGL/include/OpenGL.h
+index 0ca0e16d..d60c7342 100644
+--- a/dependencies/libraries/OpenGL/include/OpenGL.h
++++ b/dependencies/libraries/OpenGL/include/OpenGL.h
+@@ -1,9 +1,14 @@
+ #ifndef OPENGL_H
+ #define OPENGL_H
+ 
++#if defined(_WIN32)
+ #include <Windows.h>
+ #include <gl/gl.h>
+ #include <gl/glext.h>
+ #include <gl/wglext.h>
++#else
++#include <GL/gl.h>
++#include <gl/glext.h>
++#endif
+ 
+ #endif /* OPENGL_H */
+diff --git a/engines/basic/include/delta_engine.h b/engines/basic/include/delta_engine.h
+index 5c6f39e7..24021f3b 100644
+--- a/engines/basic/include/delta_engine.h
++++ b/engines/basic/include/delta_engine.h
+@@ -95,6 +95,7 @@ namespace dbasic {
+         void SubmitSkeleton(Skeleton *skeleton);
+ 
+         bool IsOpen() const { return m_gameWindow->IsOpen(); }
++        bool IsInitialized() const { return m_initialized; }
+ 
+         void SetWindowSize(int width, int height);
+         void SetConsoleColor(const ysVector &v);
+diff --git a/engines/basic/src/asset_manager.cpp b/engines/basic/src/asset_manager.cpp
+index 58bf1761..d61ecc42 100644
+--- a/engines/basic/src/asset_manager.cpp
++++ b/engines/basic/src/asset_manager.cpp
+@@ -544,7 +544,11 @@ dbasic::TextureAsset *dbasic::AssetManager::GetTexture(const char *name) {
+ ysError dbasic::AssetManager::LoadAudioFile(const char *fname, const char *name) {
+     YDS_ERROR_DECLARE("LoadAudioFile");
+ 
++#if defined(_WIN32)
+     ysWindowsAudioWaveFile waveFile;
++#else
++    ysSDLAudioWaveFile waveFile;
++#endif
+     waveFile.OpenFile(fname);
+ 
+     ysAudioBuffer *newBuffer = m_engine->GetAudioDevice()->CreateBuffer(
+diff --git a/engines/basic/src/delta_engine.cpp b/engines/basic/src/delta_engine.cpp
+index a916a162..147b4a2c 100644
+--- a/engines/basic/src/delta_engine.cpp
++++ b/engines/basic/src/delta_engine.cpp
+@@ -31,9 +31,13 @@ dbasic::DeltaEngine::DeltaEngine() {
+ 
+     m_mainVertexBuffer = nullptr;
+     m_mainIndexBuffer = nullptr;
++    m_consoleShaderObjectVariablesBuffer = nullptr;
+ 
+     m_vertexShader = nullptr;
++    m_vertexSkinnedShader = nullptr;
++    m_saqVertexShader = nullptr;
+     m_pixelShader = nullptr;
++    m_saqPixelShader = nullptr;
+     m_shaderProgram = nullptr;
+     m_shaderSet = nullptr;
+ 
+@@ -98,8 +102,52 @@ dbasic::DeltaEngine::~DeltaEngine() {
+ ysError dbasic::DeltaEngine::CreateGameWindow(const GameEngineSettings &settings) {
+     YDS_ERROR_DECLARE("CreateGameWindow");
+ 
++#if defined(_WIN32)
++    constexpr ysWindowSystemObject::Platform targetPlatform = ysWindowSystemObject::Platform::Windows;
++    constexpr ysAudioSystem::API targetAudioAPI = ysAudioSystem::API::DirectSound8;
++#else
++    constexpr ysWindowSystemObject::Platform targetPlatform = ysWindowSystemObject::Platform::Linux;
++    constexpr ysAudioSystem::API targetAudioAPI = ysAudioSystem::API::SDL;
++#endif
++
++    auto cleanupOnError = [&]() {
++        if (m_audioSystem != nullptr) {
++            if (m_audioDevice != nullptr) {
++                m_audioSystem->DisconnectDevice(m_audioDevice);
++                m_audioDevice = nullptr;
++            }
++            ysAudioSystem::DestroyAudioSystem(&m_audioSystem);
++        }
++
++        if (m_device != nullptr) {
++            if (m_mainRenderTarget != nullptr) {
++                m_device->DestroyRenderTarget(m_mainRenderTarget);
++            }
++            if (m_renderingContext != nullptr) {
++                m_device->DestroyRenderingContext(m_renderingContext);
++            }
++            m_device->DestroyDevice();
++            m_device = nullptr;
++        }
++
++        m_mainKeyboard = nullptr;
++        m_mainMouse = nullptr;
++
++        if (m_inputSystem != nullptr) {
++            ysInputSystem::DestroyInputSystem(m_inputSystem);
++        }
++
++        if (m_windowSystem != nullptr) {
++            m_windowSystem->DeleteAllWindows();
++            m_gameWindow = nullptr;
++            ysWindowSystem::DestroyWindowSystem(m_windowSystem);
++        }
++    };
++
++    ysError err = ysError::None;
++
+     // Create the window system
+-    YDS_NESTED_ERROR_CALL(ysWindowSystem::CreateWindowSystem(&m_windowSystem, ysWindowSystemObject::Platform::Windows));
++    YDS_NESTED_ERROR_CALL(ysWindowSystem::CreateWindowSystem(&m_windowSystem, targetPlatform));
+     m_windowSystem->ConnectInstance(settings.Instance);
+ 
+     // Find the monitor setup
+@@ -107,17 +155,30 @@ ysError dbasic::DeltaEngine::CreateGameWindow(const GameEngineSettings &settings
+     ysMonitor *mainMonitor = m_windowSystem->GetMonitor(0);
+ 
+     // Create the game window
+-    YDS_NESTED_ERROR_CALL(m_windowSystem->NewWindow(&m_gameWindow));
+-    YDS_NESTED_ERROR_CALL(m_gameWindow->InitializeWindow(
++    err = m_windowSystem->NewWindow(&m_gameWindow);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
++
++    err = m_gameWindow->InitializeWindow(
+         nullptr,
+         settings.WindowTitle,
+         settings.WindowStyle,
+         settings.WindowPositionX, settings.WindowPositionY,
+         settings.WindowWidth, settings.WindowHeight,
+-        mainMonitor));
++        mainMonitor);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
+     m_gameWindow->AttachEventHandler(&m_windowHandler);
+ 
+-    YDS_NESTED_ERROR_CALL(ysInputSystem::CreateInputSystem(&m_inputSystem, ysWindowSystemObject::Platform::Windows));
++    err = ysInputSystem::CreateInputSystem(&m_inputSystem, targetPlatform);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
+     m_windowSystem->AssignInputSystem(m_inputSystem);
+     m_inputSystem->Initialize();
+ 
+@@ -125,22 +186,42 @@ ysError dbasic::DeltaEngine::CreateGameWindow(const GameEngineSettings &settings
+     m_mainMouse = m_inputSystem->GetMouseAggregator();
+ 
+     // Create the graphics device
+-    YDS_NESTED_ERROR_CALL(ysDevice::CreateDevice(&m_device, settings.API));
+-    YDS_NESTED_ERROR_CALL(m_device->InitializeDevice());
++    err = ysDevice::CreateDevice(&m_device, settings.API);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
++    err = m_device->InitializeDevice();
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
+ 
+     // Create the audio device
+-    YDS_NESTED_ERROR_CALL(ysAudioSystem::CreateAudioSystem(&m_audioSystem, ysAudioSystem::API::DirectSound8));
++    err = ysAudioSystem::CreateAudioSystem(&m_audioSystem, targetAudioAPI);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
+     m_audioSystem->EnumerateDevices();
+     m_audioDevice = m_audioSystem->GetPrimaryDevice();
+     m_audioSystem->ConnectDevice(m_audioDevice, m_gameWindow);
+ 
+     // Create the rendering context
+-    YDS_NESTED_ERROR_CALL(m_device->CreateRenderingContext(&m_renderingContext, m_gameWindow));
++    err = m_device->CreateRenderingContext(&m_renderingContext, m_gameWindow);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
+ 
+     m_windowHandler.Initialize(m_device, m_renderingContext, this);
+ 
+     // Main render target
+-    YDS_NESTED_ERROR_CALL(m_device->CreateOnScreenRenderTarget(&m_mainRenderTarget, m_renderingContext, settings.DepthBuffer));
++    err = m_device->CreateOnScreenRenderTarget(&m_mainRenderTarget, m_renderingContext, settings.DepthBuffer);
++    if (err != ysError::None) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(err);
++    }
+ 
+     m_mainRenderTarget->SetDebugName("MAIN_RENDER_TARGET");
+ 
+diff --git a/engines/basic/src/os_utilities.cpp b/engines/basic/src/os_utilities.cpp
+index 67b3837d..5476dd4d 100644
+--- a/engines/basic/src/os_utilities.cpp
++++ b/engines/basic/src/os_utilities.cpp
+@@ -2,10 +2,15 @@
+ 
+ #include "../include/path.h"
+ 
++#if defined(_WIN32)
+ #include <Windows.h>
++#else
++#include <limits.h>
++#include <unistd.h>
++#endif
+ 
+ dbasic::Path dbasic::GetModulePath() {
+-    // Windows only implementation for now
++#if defined(_WIN32)
+     char path[256];
+     DWORD result = GetModuleFileName(NULL, path, 256);
+ 
+@@ -15,4 +20,17 @@ dbasic::Path dbasic::GetModulePath() {
+     fullPath.GetParentPath(&parentPath);
+ 
+     return parentPath;
++#else
++    char path[PATH_MAX];
++    const ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
++    if (len > 0) {
++        path[len] = '\0';
++        Path fullPath = Path(path);
++        Path parentPath;
++        fullPath.GetParentPath(&parentPath);
++        return parentPath;
++    }
++
++    return Path(".");
++#endif
+ }
+diff --git a/include/yds_allocator.h b/include/yds_allocator.h
+index b018bfce..bdb15ce0 100644
+--- a/include/yds_allocator.h
++++ b/include/yds_allocator.h
+@@ -1,7 +1,8 @@
+ #ifndef YDS_ALLOCATOR_H
+ #define YDS_ALLOCATOR_H
+ 
+-#include <malloc.h>
++#include "yds_compiler.h"
++#include <stdlib.h>
+ 
+ class ysAllocator {
+ public:
+@@ -10,11 +11,6 @@ public:
+         return ::_aligned_malloc(size, Alignment);
+     }
+ 
+-    template <>
+-    static void *BlockAllocate<1>(int size) {
+-        return ::malloc(size);
+-    }
+-
+     static void BlockFree(void *block, int alignment) {
+         if (alignment != 1) {
+             ::_aligned_free(block);
+@@ -52,4 +48,9 @@ public:
+     }
+ };
+ 
++template <>
++inline void *ysAllocator::BlockAllocate<1>(int size) {
++    return ::malloc(size);
++}
++
+ #endif /* YDS_ALLOCATOR_H */
+diff --git a/include/yds_audio_system_object.h b/include/yds_audio_system_object.h
+index 4d5006bd..70617394 100644
+--- a/include/yds_audio_system_object.h
++++ b/include/yds_audio_system_object.h
+@@ -8,6 +8,7 @@ public:
+     enum class API {
+         Undefined,
+         DirectSound8,
++        SDL,
+     };
+ 
+ public:
+diff --git a/include/yds_base.h b/include/yds_base.h
+index 0530fef7..71e354f5 100644
+--- a/include/yds_base.h
++++ b/include/yds_base.h
+@@ -1,6 +1,7 @@
+ #ifndef YDS_BASE_H
+ #define YDS_BASE_H
+ 
++#include "yds_compiler.h"
+ #include "yds_dynamic_array.h"
+ 
+ class ysObject : public ysDynamicArrayElement {
+diff --git a/include/yds_core.h b/include/yds_core.h
+index 4085bb2c..e9a1aace 100644
+--- a/include/yds_core.h
++++ b/include/yds_core.h
+@@ -10,6 +10,9 @@
+ #include "yds_audio_source.h"
+ #include "yds_audio_system.h"
+ #include "yds_windows_audio_wave_file.h"
++#if !defined(_WIN32)
++#include "yds_sdl_audio_wave_file.h"
++#endif
+ #include "yds_audio_device.h"
+ 
+ // Input
+diff --git a/include/yds_error_system.h b/include/yds_error_system.h
+index daebea85..3d6bee41 100644
+--- a/include/yds_error_system.h
++++ b/include/yds_error_system.h
+@@ -24,7 +24,7 @@ public:
+     void StackRaise(const char *callName);
+     void StackDescend();
+ 
+-    const char *GetCall() const { return (m_stackLevel > 0) ? m_callStack[m_stackLevel - 1] : "<NO CALL>"; }
++    const char *GetCall() const;
+ 
+     template<typename T_ErrorHandler>
+     ysError AttachErrorHandler(T_ErrorHandler **handler) {
+diff --git a/include/yds_expanding_array.h b/include/yds_expanding_array.h
+index 523d68c8..9e7eb2ac 100644
+--- a/include/yds_expanding_array.h
++++ b/include/yds_expanding_array.h
+@@ -122,7 +122,7 @@ public:
+ 
+     TYPE *GetBuffer() { return m_array; }
+ 
+-    __forceinline TYPE &operator[](int index) {
++    inline __attribute__((always_inline)) TYPE &operator[](int index) {
+         return m_array[index];
+     }
+ 
+diff --git a/include/yds_math.h b/include/yds_math.h
+index 5664d9b5..6968db71 100644
+--- a/include/yds_math.h
++++ b/include/yds_math.h
+@@ -118,7 +118,14 @@ struct ysMatrix33 {
+     };
+ };
+ 
++#include "yds_compiler.h"
++
++/* Cross-platform support for MSVC-specific keywords */
++#if defined(_WIN32) || defined(_MSC_VER)
+ #define YS_MATH_CONST extern const __declspec(selectany)
++#else
++#define YS_MATH_CONST inline const
++#endif
+ 
+ namespace ysMath {
+ 
+@@ -185,7 +192,7 @@ namespace ysMath {
+     int UniformRandomInt(int range);
+ 
+     // Vector/General Quaternion
+-    __forceinline ysGeneric LoadScalar(float s) {
++    YS_FORCEINLINE ysGeneric LoadScalar(float s) {
+         return _mm_set_ps(s, s, s, s);
+     }
+ 
+@@ -200,24 +207,36 @@ namespace ysMath {
+     ysVector4 GetVector4(const ysVector &v);
+     ysVector3 GetVector3(const ysVector &v);
+     ysVector2 GetVector2(const ysVector &v);
+-    __forceinline float GetScalar(const ysVector &v) {
+-        return v.m128_f32[0];
++    inline float ExtractF32(const ysVector &v, int index) {
++#if defined(_WIN32) || defined(_MSC_VER)
++        return v.m128_f32[index];
++#else
++        union {
++            __m128 vec;
++            float f[4];
++        } u = { v };
++        return u.f[index];
++#endif
++    }
++
++    inline __attribute__((always_inline)) float GetScalar(const ysVector &v) {
++        return ExtractF32(v, 0);
+     }
+ 
+-    __forceinline float GetX(const ysVector &v) {
+-        return v.m128_f32[0];
++    inline __attribute__((always_inline)) float GetX(const ysVector &v) {
++        return ExtractF32(v, 0);
+     }
+ 
+-    __forceinline float GetY(const ysVector &v) {
+-        return v.m128_f32[1];
++    inline __attribute__((always_inline)) float GetY(const ysVector &v) {
++        return ExtractF32(v, 1);
+     }
+ 
+-    __forceinline float GetZ(const ysVector &v) {
+-        return v.m128_f32[2];
++    inline __attribute__((always_inline)) float GetZ(const ysVector &v) {
++        return ExtractF32(v, 2);
+     }
+ 
+-    __forceinline float GetW(const ysVector &v) {
+-        return v.m128_f32[3];
++    inline __attribute__((always_inline)) float GetW(const ysVector &v) {
++        return ExtractF32(v, 3);
+     }
+ 
+     float GetQuatX(const ysQuaternion &v);
+@@ -225,27 +244,27 @@ namespace ysMath {
+     float GetQuatZ(const ysQuaternion &v);
+     float GetQuatW(const ysQuaternion &v);
+ 
+-    __forceinline ysGeneric Add(const ysGeneric &v1, const ysGeneric &v2) {
++    inline __attribute__((always_inline)) ysGeneric Add(const ysGeneric &v1, const ysGeneric &v2) {
+         return _mm_add_ps(v1, v2);
+     }
+ 
+-    __forceinline ysGeneric Sub(const ysGeneric &v1, const ysGeneric &v2) {
++    inline __attribute__((always_inline)) ysGeneric Sub(const ysGeneric &v1, const ysGeneric &v2) {
+         return _mm_sub_ps(v1, v2);
+     }
+ 
+-    __forceinline ysGeneric Mul(const ysGeneric &v1, const ysGeneric &v2) {
++    inline __attribute__((always_inline)) ysGeneric Mul(const ysGeneric &v1, const ysGeneric &v2) {
+         return _mm_mul_ps(v1, v2);
+     }
+ 
+-    __forceinline ysGeneric Div(const ysGeneric &v1, const ysGeneric &v2) {
++    inline __attribute__((always_inline)) ysGeneric Div(const ysGeneric &v1, const ysGeneric &v2) {
+         return _mm_div_ps(v1, v2);
+     }
+ 
+-    __forceinline ysGeneric Sqrt(const ysGeneric &v) {
++    inline __attribute__((always_inline)) ysGeneric Sqrt(const ysGeneric &v) {
+         return _mm_sqrt_ps(v);
+     }
+ 
+-    __forceinline ysVector Dot(const ysVector &v1, const ysVector &v2) {
++    inline __attribute__((always_inline)) ysVector Dot(const ysVector &v1, const ysVector &v2) {
+         ysVector t0 = _mm_mul_ps(v1, v2);
+         ysVector t1 = _mm_shuffle_ps(t0, t0, _MM_SHUFFLE(1, 0, 3, 2));
+         ysVector t2 = _mm_add_ps(t0, t1);
+@@ -257,23 +276,23 @@ namespace ysMath {
+     ysVector Dot3(const ysVector &v1, const ysVector &v2);
+     ysVector Cross(const ysVector &v1, const ysVector &v2);
+ 
+-    __forceinline ysVector MagnitudeSquared3(const ysVector &v) {
++    inline __attribute__((always_inline)) ysVector MagnitudeSquared3(const ysVector &v) {
+         ysVector selfDot = ysMath::Dot3(v, v);
+ 
+         return selfDot;
+     }
+ 
+-    __forceinline ysVector Magnitude(const ysVector &v) {
++    inline __attribute__((always_inline)) ysVector Magnitude(const ysVector &v) {
+         ysVector selfDot = ysMath::Dot(v, v);
+ 
+         return _mm_sqrt_ps(selfDot);
+     }
+ 
+-    __forceinline ysVector Normalize(const ysVector &v) {
++    inline __attribute__((always_inline)) ysVector Normalize(const ysVector &v) {
+         return ysMath::Div(v, ysMath::Magnitude(v));
+     }
+ 
+-    __forceinline ysVector Negate(const ysVector &v) {
++    inline __attribute__((always_inline)) ysVector Negate(const ysVector &v) {
+         return ysMath::Mul(v, ysMath::Constants::Negate);
+     }
+ 
+diff --git a/include/yds_object_data.h b/include/yds_object_data.h
+index fc2084da..a86cf67b 100644
+--- a/include/yds_object_data.h
++++ b/include/yds_object_data.h
+@@ -82,7 +82,7 @@ public:
+         int ModelIndex;
+         int ParentIndex;
+         int ParentInstance;
+-        ObjectType ObjectType;
++        ysObjectData::ObjectType ObjectType;
+         int UsesBones;
+         int SkeletonIndex;
+     } m_objectInformation;
+diff --git a/include/yds_opengl_context.h b/include/yds_opengl_context.h
+index c5f5d2ee..7b1a1f37 100644
+--- a/include/yds_opengl_context.h
++++ b/include/yds_opengl_context.h
+@@ -122,9 +122,11 @@ public:
+     PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer = nullptr;
+     PFNGLBLENDEQUATIONPROC glBlendEquation = nullptr;
+ 
++#if defined(_WIN32)
+     PFNWGLMAKECONTEXTCURRENTARBPROC wglMakeContextCurrent = nullptr;
+     PFNWGLCREATECONTEXTATTRIBSARBPROC wglCreateContextAttribsARB = nullptr;
+     PFNWGLCHOOSEPIXELFORMATARBPROC wglChoosePixelFormatARB = nullptr;
++#endif
+ 
+     bool IsRealContext() { return m_isRealContext; }
+ 
+diff --git a/include/yds_queue.h b/include/yds_queue.h
+index 96cbd33d..610532c4 100644
+--- a/include/yds_queue.h
++++ b/include/yds_queue.h
+@@ -41,7 +41,7 @@ public:
+ 
+     Type *GetBuffer() { return m_array; }
+ 
+-    __forceinline Type &operator[](int index) {
++    inline __attribute__((always_inline)) Type &operator[](int index) {
+         return m_array[(index + m_start) % m_maxSize];
+     }
+ 
+diff --git a/include/yds_registry.h b/include/yds_registry.h
+index 07248ca3..85158e96 100644
+--- a/include/yds_registry.h
++++ b/include/yds_registry.h
+@@ -50,7 +50,7 @@ public:
+         sElement->SetAlignment(alignment);
+         sElement->SetIndex(m_nObjects);
+ 
+-        return static_cast<DYN_TYPE *>(m_array[m_nObjects++]);
++        m_nObjects++;
+     }
+ 
+     ysError Remove(int index) {
+diff --git a/include/yds_timing.h b/include/yds_timing.h
+index bfe7cf46..dc030ea3 100644
+--- a/include/yds_timing.h
++++ b/include/yds_timing.h
+@@ -34,7 +34,7 @@ public:
+     uint64_t GetFrameDuration_us();
+ 
+     uint64_t GetTime();
+-    unsigned __int64 GetClock();
++    uint64_t GetClock();
+ 
+     void SetPrecisionMode(Precision mode);
+     Precision GetPrecisionMode() const { return m_precisionMode; }
+diff --git a/include/yds_vulkan.h b/include/yds_vulkan.h
+index d914bf1d..cfddc5ec 100644
+--- a/include/yds_vulkan.h
++++ b/include/yds_vulkan.h
+@@ -1,8 +1,12 @@
+ #ifndef YDS_VULKAN_H
+ #define YDS_VULKAN_H
+ 
++#if defined(_WIN32)
+ #include <Windows.h>
+ #include <vulkan/vulkan_core.h>
+ #include <vulkan/vulkan_win32.h>
++#else
++#include <vulkan/vulkan_core.h>
++#endif
+ 
+ #endif /* YDS_VULKAN_H */
+diff --git a/include/yds_window_event_handler.h b/include/yds_window_event_handler.h
+index 414318a1..5c973316 100644
+--- a/include/yds_window_event_handler.h
++++ b/include/yds_window_event_handler.h
+@@ -3,6 +3,8 @@
+ 
+ #include "yds_base.h"
+ 
++class ysWindow;
++
+ // Window Event Handler
+ class ysWindowEventHandler : public ysObject {
+     friend class ysWindow;
+diff --git a/include/yds_window_system_object.h b/include/yds_window_system_object.h
+index 2e4b9f5c..a7313d15 100644
+--- a/include/yds_window_system_object.h
++++ b/include/yds_window_system_object.h
+@@ -7,6 +7,7 @@ class ysWindowSystemObject : public ysObject {
+ public:
+     enum class Platform {
+         Windows,
++        Linux,
+         Unknown,
+     };
+ 
+diff --git a/include/yds_windows_audio_wave_file.h b/include/yds_windows_audio_wave_file.h
+index 143853ad..024427fd 100644
+--- a/include/yds_windows_audio_wave_file.h
++++ b/include/yds_windows_audio_wave_file.h
+@@ -3,6 +3,7 @@
+ 
+ #include "yds_audio_file.h"
+ 
++#if defined(_WIN32)
+ #include <Windows.h>
+ 
+ class ysWindowsAudioWaveFile : public ysAudioFile {
+@@ -20,4 +21,8 @@ protected:
+     unsigned int m_dataSegmentOffset;
+ };
+ 
++#else
++/* No-op on non-Windows platforms */
++#endif /* _WIN32 */
++
+ #endif /* YDS_WINDOWS_AUDIO_WAVE_FILE_H */
+diff --git a/physics/include/grid_partition_system.h b/physics/include/grid_partition_system.h
+index 79e2c78c..d05656e3 100644
+--- a/physics/include/grid_partition_system.h
++++ b/physics/include/grid_partition_system.h
+@@ -51,10 +51,10 @@ namespace dphysics {
+         void AddObject(int x, int y, RigidBody *body);
+ 
+     protected:
+-        unsigned __int64 SzudzikHash(int x, int y);
++        uint64_t SzudzikHash(int x, int y);
+         int CalculateLoad();
+ 
+-        std::map<unsigned __int64, GridCell *> m_gridCells;
++        std::map<uint64_t, GridCell *> m_gridCells;
+ 
+         float m_gridCellSize;
+         float m_maxObjectSize;
+diff --git a/physics/include/rigid_body.h b/physics/include/rigid_body.h
+index 865e1620..fe49be02 100644
+--- a/physics/include/rigid_body.h
++++ b/physics/include/rigid_body.h
+@@ -30,7 +30,7 @@ namespace dphysics {
+         ~RigidBody();
+ 
+         // Interfaces
+-        CollisionGeometry CollisionGeometry;
++        dphysics::CollisionGeometry CollisionGeometry;
+         ysTransform Transform;
+ 
+         void Integrate(float timeStep);
+diff --git a/physics/include/rigid_body_system.h b/physics/include/rigid_body_system.h
+index 1c3288f9..cf8875df 100644
+--- a/physics/include/rigid_body_system.h
++++ b/physics/include/rigid_body_system.h
+@@ -9,7 +9,9 @@
+ #include "rigid_body_link.h"
+ #include "grid_partition_system.h"
+ 
++#if defined(_WIN32)
+ #include <Windows.h>
++#endif
+ #include <fstream>
+ 
+ namespace dphysics {
+@@ -32,7 +34,7 @@ namespace dphysics {
+         ~RigidBodySystem();
+ 
+         // Collision Detector Interface
+-        CollisionDetector CollisionDetector;
++        dphysics::CollisionDetector CollisionDetector;
+ 
+         void InitializeFrictionTable(
+             int materialCount, float defaultStaticFriction, float defaultDynamicFriction);
+diff --git a/physics/src/collision_detector.cpp b/physics/src/collision_detector.cpp
+index e582a9d6..5f055e4e 100644
+--- a/physics/src/collision_detector.cpp
++++ b/physics/src/collision_detector.cpp
+@@ -4,6 +4,9 @@
+ #include <math.h>
+ #include <algorithm>
+ 
++using std::max;
++using std::min;
++
+ #define THRESH_0_POSITIVE 10e-9
+ #define THRESH_0_NEGATIVE (-THRESH_0_POSITIVE)
+ 
+diff --git a/physics/src/grid_partition_system.cpp b/physics/src/grid_partition_system.cpp
+index e2d612a4..fe4dc725 100644
+--- a/physics/src/grid_partition_system.cpp
++++ b/physics/src/grid_partition_system.cpp
+@@ -66,7 +66,7 @@ void dphysics::GridPartitionSystem::Reset() {
+ }
+ 
+ dphysics::GridCell *dphysics::GridPartitionSystem::GetCell(int x, int y) {
+-    unsigned __int64 hash = SzudzikHash(x, y);
++    uint64_t hash = SzudzikHash(x, y);
+     
+     auto f = m_gridCells.find(hash);
+     if (f == m_gridCells.end()) {
+@@ -85,15 +85,15 @@ dphysics::GridCell *dphysics::GridPartitionSystem::GetCell(int x, int y) {
+     else return f->second;
+ }
+ 
+-unsigned __int64 dphysics::GridPartitionSystem::SzudzikHash(int x, int y) {
++uint64_t dphysics::GridPartitionSystem::SzudzikHash(int x, int y) {
+     void *data0 = reinterpret_cast<void *>(&x);
+     void *data1 = reinterpret_cast<void *>(&y);
+ 
+     unsigned int *u0 = reinterpret_cast<unsigned int *>(data0);
+     unsigned int *u1 = reinterpret_cast<unsigned int *>(data1);
+ 
+-    unsigned __int64 a = (unsigned __int64)(*u0);
+-    unsigned __int64 b = (unsigned __int64)(*u1);
++    uint64_t a = (uint64_t)(*u0);
++    uint64_t b = (uint64_t)(*u1);
+ 
+     return (a >= b)
+         ? a * a + a + b
+diff --git a/physics/src/rigid_body_system.cpp b/physics/src/rigid_body_system.cpp
+index 334249eb..feda72c0 100644
+--- a/physics/src/rigid_body_system.cpp
++++ b/physics/src/rigid_body_system.cpp
+@@ -1,7 +1,9 @@
+ #include "../include/rigid_body_system.h"
+ 
++#if defined(_WIN32)
+ #include <process.h>
+ #include <Windows.h>
++#endif
+ #include <ctime>
+ #include <assert.h>
+ 
+diff --git a/src/yds_audio_device.cpp b/src/yds_audio_device.cpp
+index a888c609..a1eb2d43 100644
+--- a/src/yds_audio_device.cpp
++++ b/src/yds_audio_device.cpp
+@@ -39,7 +39,7 @@ ysError ysAudioDevice::DestroyAudioSource(ysAudioSource *&source) {
+ 
+     source->Destroy();
+ 
+-    m_audioBuffers.Delete(source->GetIndex());
++    m_audioSources.Delete(source->GetIndex());
+     source = nullptr;
+ 
+     return YDS_ERROR_RETURN(ysError::None);
+diff --git a/src/yds_audio_system.cpp b/src/yds_audio_system.cpp
+index af66352c..8c0cd15c 100644
+--- a/src/yds_audio_system.cpp
++++ b/src/yds_audio_system.cpp
+@@ -1,7 +1,11 @@
+ #include "../include/yds_audio_system.h"
+ 
+ #include "../include/yds_audio_device.h"
++#if defined(_WIN32)
+ #include "../include/yds_ds8_system.h"
++#else
++#include "../include/yds_sdl_audio_system.h"
++#endif
+ 
+ ysAudioSystem::ysAudioSystem() : ysAudioSystemObject("AUDIO_SYSTEM", API::Undefined) {
+     /* void */
+@@ -24,9 +28,15 @@ ysError ysAudioSystem::CreateAudioSystem(ysAudioSystem **newAudioSystem, API api
+     if (api == API::Undefined) return YDS_ERROR_RETURN_STATIC(ysError::InvalidParameter);
+ 
+     switch (api) {
++#if defined(_WIN32)
+     case API::DirectSound8:
+         *newAudioSystem = new ysDS8System;
+         break;
++#else
++    case API::SDL:
++        *newAudioSystem = new ysSDLAudioSystem;
++        break;
++#endif
+     default:
+         *newAudioSystem = nullptr;
+         break;
+diff --git a/src/yds_device.cpp b/src/yds_device.cpp
+index a95b5c89..b4cefef2 100644
+--- a/src/yds_device.cpp
++++ b/src/yds_device.cpp
+@@ -2,8 +2,10 @@
+ 
+ #include "../include/yds_vulkan_device.h"
+ #include "../include/yds_opengl_device.h"
++#if defined(_WIN32)
+ #include "../include/yds_d3d11_device.h"
+ #include "../include/yds_d3d10_device.h"
++#endif
+ 
+ ysDevice::ysDevice() : ysContextObject("API_DEVICE", DeviceAPI::Unknown) {
+     for (int i = 0; i < MaxRenderTargets; ++i) m_activeRenderTarget[i] = nullptr;
+@@ -46,18 +48,22 @@ ysError ysDevice::CreateDevice(ysDevice **newDevice, DeviceAPI API) {
+     if (API == DeviceAPI::Unknown) return YDS_ERROR_RETURN_STATIC(ysError::InvalidParameter);
+ 
+     switch(API) {
++#if defined(_WIN32)
+     case DeviceAPI::DirectX10:
+         *newDevice = new ysD3D10Device;
+         break;
+     case DeviceAPI::DirectX11:
+         *newDevice = new ysD3D11Device;
+         break;
++#endif
+     case DeviceAPI::OpenGL4_0:
+         *newDevice = new ysOpenGLDevice;
+         break;
+     case DeviceAPI::Vulkan:
+         *newDevice = new ysVulkanDevice;
+         break;
++    default:
++        break;
+     }
+ 
+     return YDS_ERROR_RETURN_STATIC(ysError::None);
+diff --git a/src/yds_error_system.cpp b/src/yds_error_system.cpp
+index fba65d22..7d20b587 100644
+--- a/src/yds_error_system.cpp
++++ b/src/yds_error_system.cpp
+@@ -1,12 +1,22 @@
+ // TEMP
++#if defined(_WIN32)
+ #include <Windows.h>
+ #include <WinBase.h>
++#endif
++#include <string.h>
+ 
+ #include "../include/yds_error_system.h"
+ 
+ #include "../include/yds_error_handler.h"
+ 
+ #include <assert.h>
++#include <mutex>
++
++namespace {
++std::mutex g_errorSystemMutex;
++thread_local int t_stackLevel = 0;
++thread_local const char *t_callStack[ysErrorSystem::MAX_STACK_LEVEL] = {};
++} /* namespace */
+ 
+ ysErrorSystem *ysErrorSystem::g_instance = nullptr;
+ 
+@@ -26,16 +36,25 @@ ysErrorSystem::~ysErrorSystem() {
+ }
+ 
+ ysErrorSystem *ysErrorSystem::GetInstance() {
++    std::lock_guard<std::mutex> lock(g_errorSystemMutex);
+     if (g_instance == nullptr) g_instance = new ysErrorSystem;
+     return g_instance;
+ }
+ 
+ void ysErrorSystem::Destroy() {
++    std::lock_guard<std::mutex> lock(g_errorSystemMutex);
+     delete [] g_instance;
++    g_instance = nullptr;
++}
++
++const char *ysErrorSystem::GetCall() const {
++    return (t_stackLevel > 0) ? t_callStack[t_stackLevel - 1] : "<NO CALL>";
+ }
+ 
+ ysError ysErrorSystem::RaiseError(ysError error, unsigned int line, ysObject *object, const char *file, const char *msg, bool affectStack) {
++    (void)msg;
+     if (error != ysError::None) {
++        std::lock_guard<std::mutex> lock(g_errorSystemMutex);
+         for (int i = 0; i < m_errorHandlers.GetNumObjects(); i++) {
+             m_errorHandlers.Get(i)->OnError(error, line, object, file);
+         }
+@@ -45,18 +64,19 @@ ysError ysErrorSystem::RaiseError(ysError error, unsigned int line, ysObject *ob
+         StackDescend();
+     }
+ 
+-    assert(m_stackLevel >= 0);
++    assert(t_stackLevel >= 0);
+ 
+     return error;
+ }
+ 
+ void ysErrorSystem::StackRaise(const char *callName) {
+-    assert(m_stackLevel >= 0);
++    assert(t_stackLevel >= 0);
++    assert(t_stackLevel < MAX_STACK_LEVEL);
+ 
+-    m_callStack[m_stackLevel] = callName;
+-    m_stackLevel++;
++    t_callStack[t_stackLevel] = callName;
++    t_stackLevel++;
+ }
+ 
+ void ysErrorSystem::StackDescend() {
+-    --m_stackLevel;
++    --t_stackLevel;
+ }
+diff --git a/src/yds_file.cpp b/src/yds_file.cpp
+index 3063f8e0..fc7288fc 100644
+--- a/src/yds_file.cpp
++++ b/src/yds_file.cpp
+@@ -19,7 +19,7 @@ ysError ysFile::OpenFile(const char *fname, unsigned int filemode) {
+ 
+     strcpy_s(m_name, MAX_FILE_NAME_LENGTH, fname);
+ 
+-    unsigned int openMode=0;
++    std::ios_base::openmode openMode = static_cast<std::ios_base::openmode>(0);
+     if (filemode & FILE_READ) openMode |= std::ios::in;
+     else openMode |= std::ios::out;
+ 
+diff --git a/src/yds_geometry_export_file.cpp b/src/yds_geometry_export_file.cpp
+index 743bc64c..ff8110d1 100644
+--- a/src/yds_geometry_export_file.cpp
++++ b/src/yds_geometry_export_file.cpp
+@@ -1,5 +1,6 @@
+ #include "../include/yds_geometry_export_file.h"
+ 
++#include <cfloat>
+ #include <math.h>
+ 
+ ysGeometryExportFile::ysGeometryExportFile() : ysObject("ysGeometryExportFile") {
+diff --git a/src/yds_geometry_preprocessing.cpp b/src/yds_geometry_preprocessing.cpp
+index b1838f1b..47cb8f6b 100644
+--- a/src/yds_geometry_preprocessing.cpp
++++ b/src/yds_geometry_preprocessing.cpp
+@@ -4,6 +4,7 @@
+ #include <stdlib.h>
+ #include <memory>
+ #include <assert.h>
++#include <climits>
+ #include <float.h>
+ 
+ bool ysGeometryPreprocessing::ConnectedFaces(ysObjectData *object, int face1, int face2) {
+diff --git a/src/yds_input_system.cpp b/src/yds_input_system.cpp
+index ef937271..5f118fda 100644
+--- a/src/yds_input_system.cpp
++++ b/src/yds_input_system.cpp
+@@ -1,7 +1,11 @@
+ #include "../include/yds_input_system.h"
+ 
+ #include "../include/yds_window_system.h"
++#if defined(_WIN32)
+ #include "../include/yds_windows_input_system.h"
++#else
++#include "../include/yds_sdl_input_system.h"
++#endif
+ 
+ ysInputSystem::ysInputSystem() : ysWindowSystemObject("INPUT_SYSTEM", Platform::Unknown) {
+     m_windowSystem = nullptr;
+@@ -26,9 +30,17 @@ ysError ysInputSystem::CreateInputSystem(ysInputSystem **newInputSystem, Platfor
+     if (platform == Platform::Unknown) return YDS_ERROR_RETURN_STATIC(ysError::InvalidParameter);
+ 
+     switch (platform) {
++#if defined(_WIN32)
+     case Platform::Windows:
+         *newInputSystem = new ysWindowsInputSystem();
+         break;
++#else
++    case Platform::Linux:
++        *newInputSystem = new ysSDLInputSystem();
++        break;
++#endif
++    default:
++        break;
+     }
+ 
+     return YDS_ERROR_RETURN_STATIC(ysError::None);
+diff --git a/src/yds_logger.cpp b/src/yds_logger.cpp
+index 27e5e21e..d988c055 100644
+--- a/src/yds_logger.cpp
++++ b/src/yds_logger.cpp
+@@ -58,8 +58,9 @@ void ysLogger::End() {
+     }
+ }
+ 
+-ysLoggerMessageLevel::ysLoggerMessageLevel() {
+-    ysLoggerMessageLevel::ysLoggerMessageLevel("", -1);
++ysLoggerMessageLevel::ysLoggerMessageLevel()
++    : ysLoggerMessageLevel("", -1)
++{
+     m_valid = false;
+ }
+ 
+diff --git a/src/yds_math.cpp b/src/yds_math.cpp
+index d5f54c56..f6ae7c84 100644
+--- a/src/yds_math.cpp
++++ b/src/yds_math.cpp
+@@ -71,45 +71,45 @@ ysQuaternion ysMath::LoadQuaternion(float angle, const ysVector &axis) {
+ 
+ ysVector4 ysMath::GetVector4(const ysVector &v) {
+     ysVector4 r;
+-    r.x = v.m128_f32[0];
+-    r.y = v.m128_f32[1];
+-    r.z = v.m128_f32[2];
+-    r.w = v.m128_f32[3];
++    r.x = ExtractF32(v, 0);
++    r.y = ExtractF32(v, 1);
++    r.z = ExtractF32(v, 2);
++    r.w = ExtractF32(v, 3);
+ 
+     return r;
+ }
+ 
+ ysVector3 ysMath::GetVector3(const ysVector &v) {
+     ysVector3 r;
+-    r.x = v.m128_f32[0];
+-    r.y = v.m128_f32[1];
+-    r.z = v.m128_f32[2];
++    r.x = ExtractF32(v, 0);
++    r.y = ExtractF32(v, 1);
++    r.z = ExtractF32(v, 2);
+ 
+     return r;
+ }
+ 
+ ysVector2 ysMath::GetVector2(const ysVector &v) {
+     ysVector2 r;
+-    r.x = v.m128_f32[0];
+-    r.y = v.m128_f32[1];
++    r.x = ExtractF32(v, 0);
++    r.y = ExtractF32(v, 1);
+ 
+     return r;
+ }
+ 
+ float ysMath::GetQuatX(const ysQuaternion &v) {
+-    return v.m128_f32[1];
++    return ExtractF32(v, 1);
+ }
+ 
+ float ysMath::GetQuatY(const ysQuaternion &v) {
+-    return v.m128_f32[2];
++    return ExtractF32(v, 2);
+ }
+ 
+ float ysMath::GetQuatZ(const ysQuaternion &v) {
+-    return v.m128_f32[3];
++    return ExtractF32(v, 3);
+ }
+ 
+ float ysMath::GetQuatW(const ysQuaternion &v) {
+-    return v.m128_f32[0];
++    return ExtractF32(v, 0);
+ }
+ 
+ ysVector ysMath::Dot3(const ysVector &v1, const ysVector &v2) {
+diff --git a/src/yds_opengl_device.cpp b/src/yds_opengl_device.cpp
+index da38cd1a..4490362e 100644
+--- a/src/yds_opengl_device.cpp
++++ b/src/yds_opengl_device.cpp
+@@ -7,7 +7,11 @@
+ #include "../include/yds_opengl_shader_program.h"
+ #include "../include/yds_opengl_texture.h"
+ 
++#if defined(_WIN32)
+ #include "../include/yds_opengl_windows_context.h"
++#else
++#include "../include/yds_opengl_sdl_context.h"
++#endif
+ 
+ #include "OpenGL.h"
+ #include <SDL.h>
+@@ -54,6 +58,7 @@ ysError ysOpenGLDevice::CreateRenderingContext(ysRenderingContext **context, ysW
+     if (context == nullptr) return YDS_ERROR_RETURN(ysError::InvalidParameter);
+     *context = nullptr;
+ 
++#if defined(_WIN32)
+     if (window->GetPlatform() == ysWindowSystemObject::Platform::Windows) {
+         ysOpenGLWindowsContext *newContext = m_renderingContexts.NewGeneric<ysOpenGLWindowsContext>();
+         YDS_NESTED_ERROR_CALL(newContext->CreateRenderingContext(this, window, 4, 3));
+@@ -68,8 +73,23 @@ ysError ysOpenGLDevice::CreateRenderingContext(ysRenderingContext **context, ysW
+ 
+         return YDS_ERROR_RETURN(ysError::None);
+     }
++#else
++    if (window->GetPlatform() == ysWindowSystemObject::Platform::Linux) {
++        ysOpenGLSDLContext *newContext = m_renderingContexts.NewGeneric<ysOpenGLSDLContext>();
++        YDS_NESTED_ERROR_CALL(newContext->CreateRenderingContext(this, window, 4, 3));
++
++        glFrontFace(GL_CCW);
++
++        SetFaceCulling(true);
++        SetFaceCullingMode(CullMode::Back);
++
++        *context = static_cast<ysRenderingContext *>(newContext);
++
++        return YDS_ERROR_RETURN(ysError::None);
++    }
++#endif
+     else {
+-        return YDS_ERROR_RETURN_MSG(ysError::IncompatiblePlatforms, "Only Windows platforms are currently supported.");
++        return YDS_ERROR_RETURN_MSG(ysError::IncompatiblePlatforms, "Only Windows and Linux platforms are currently supported.");
+     }
+ }
+ 
+diff --git a/src/yds_timing.cpp b/src/yds_timing.cpp
+index dbbfe284..933569b4 100644
+--- a/src/yds_timing.cpp
++++ b/src/yds_timing.cpp
+@@ -1,16 +1,23 @@
+ #include "../include/yds_timing.h"
+ 
++#if defined(_WIN32)
+ #include <windows.h>
+ #include <mmsystem.h>
+-
+ #include <intrin.h>
+ 
+ static bool qpcFlag;
+ static LARGE_INTEGER qpcFrequency;
++#else
++#include <chrono>
++#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
++#include <x86intrin.h>
++#endif
++#endif
+ 
+ ysTimingSystem *ysTimingSystem::g_instance = nullptr;
+ 
+ uint64_t SystemTime() {
++#if defined(_WIN32)
+     if (qpcFlag) {
+         LARGE_INTEGER currentTime;
+         QueryPerformanceCounter(&currentTime);
+@@ -24,6 +31,11 @@ uint64_t SystemTime() {
+         // Convert output to microseconds
+         return (uint64_t)(timeGetTime() * 1000);
+     }
++#else
++    const auto now = std::chrono::steady_clock::now().time_since_epoch();
++    return static_cast<uint64_t>(
++        std::chrono::duration_cast<std::chrono::microseconds>(now).count());
++#endif
+ }
+ 
+ ysTimingSystem::ysTimingSystem() {
+@@ -39,12 +51,16 @@ uint64_t ysTimingSystem::GetTime() {
+     return SystemTime();
+ }
+ 
+-inline unsigned __int64 SystemClock() {
++inline uint64_t SystemClock() {
++#if defined(_WIN32) || defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+     return __rdtsc();
++#else
++    return SystemTime();
++#endif
+ }
+ 
+-unsigned __int64 ysTimingSystem::GetClock() {
+-    return (unsigned long long) SystemClock();
++uint64_t ysTimingSystem::GetClock() {
++    return SystemClock();
+ }
+ 
+ void ysTimingSystem::SetPrecisionMode(Precision mode) {
+@@ -89,7 +105,9 @@ void ysTimingSystem::Update() {
+ }
+ 
+ void ysTimingSystem::Initialize() {
++#if defined(_WIN32)
+     qpcFlag = (QueryPerformanceFrequency(&qpcFrequency) > 0);
++#endif
+ 
+     m_frameNumber = 0;
+ 
+diff --git a/src/yds_vulkan_context.cpp b/src/yds_vulkan_context.cpp
+index d2c279bf..f0e04d29 100644
+--- a/src/yds_vulkan_context.cpp
++++ b/src/yds_vulkan_context.cpp
+@@ -7,9 +7,9 @@ ysVulkanContext::ysVulkanContext()
+ }
+ 
+ ysVulkanContext::ysVulkanContext(ysWindowSystemObject::Platform platform)
+-    : ysRenderingContext(DeviceAPI::Vulkan, ysWindowSystemObject::Platform::Unknown) 
++    : ysRenderingContext(DeviceAPI::Vulkan, platform) 
+ {
+-    /* void */
++    m_surface = nullptr;
+ }
+ 
+ ysVulkanContext::~ysVulkanContext() {
+diff --git a/src/yds_vulkan_device.cpp b/src/yds_vulkan_device.cpp
+index 33d933b6..88ff26e5 100644
+--- a/src/yds_vulkan_device.cpp
++++ b/src/yds_vulkan_device.cpp
+@@ -2,7 +2,11 @@
+ 
+ #include "../include/yds_vulkan_render_target.h"
+ #include "../include/yds_vulkan_context.h"
++#if defined(_WIN32)
+ #include "../include/yds_vulkan_windows_context.h"
++#else
++#include "../include/yds_vulkan_sdl_context.h"
++#endif
+ #include "../include/yds_vulkan_texture.h"
+ #include "../include/yds_vulkan.h"
+ 
+@@ -43,6 +47,7 @@ ysError ysVulkanDevice::CreateRenderingContext(ysRenderingContext **renderingCon
+     if (renderingContext == nullptr) return YDS_ERROR_RETURN(ysError::InvalidParameter);
+     *renderingContext = nullptr;
+ 
++#if defined(_WIN32)
+     if (window->GetPlatform() == ysWindowSystemObject::Platform::Windows) {
+         ysVulkanWindowsContext *newContext = m_renderingContexts.NewGeneric<ysVulkanWindowsContext>();
+         newContext->m_targetWindow = window;
+@@ -56,8 +61,24 @@ ysError ysVulkanDevice::CreateRenderingContext(ysRenderingContext **renderingCon
+ 
+         return YDS_ERROR_RETURN(ysError::None);
+     }
++#else
++    if (window->GetPlatform() == ysWindowSystemObject::Platform::Linux) {
++        // SDL-backed Vulkan context for Linux
++        ysVulkanSDLContext *newContext = m_renderingContexts.NewGeneric<ysVulkanSDLContext>();
++        newContext->m_targetWindow = window;
++        *renderingContext = static_cast<ysRenderingContext *>(newContext);
++
++        YDS_NESTED_ERROR_CALL(newContext->Create(this, window));
++
++        if (m_device == nullptr) {
++            YDS_NESTED_ERROR_CALL(CreateVulkanDevice(newContext->GetSurface()));
++        }
++
++        return YDS_ERROR_RETURN(ysError::None);
++    }
++#endif
+     else {
+-        return YDS_ERROR_RETURN_MSG(ysError::IncompatiblePlatforms, "Only Windows platforms are currently supported.");
++        return YDS_ERROR_RETURN_MSG(ysError::IncompatiblePlatforms, "Only Windows and Linux platforms are currently supported.");
+     }
+ }
+ 
+@@ -281,7 +302,9 @@ ysError ysVulkanDevice::CreateVulkanInstance() {
+     YDS_ERROR_DECLARE("CreateVulkanInstance");
+ 
+     const char *extensions[] = {
++#if defined(_WIN32)
+     VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
++#endif
+     VK_KHR_SURFACE_EXTENSION_NAME
+     };
+ 
+diff --git a/src/yds_window_system.cpp b/src/yds_window_system.cpp
+index 4264b059..a8e07e17 100644
+--- a/src/yds_window_system.cpp
++++ b/src/yds_window_system.cpp
+@@ -1,7 +1,11 @@
+ #include "../include/yds_window_system.h"
+ 
+ #include "../include/yds_input_system.h"
++#if defined(_WIN32)
+ #include "../include/yds_windows_window_system.h"
++#else
++#include "../include/yds_sdl_window_system.h"
++#endif
+ 
+ ysWindowSystem *ysWindowSystem::g_instance = nullptr;
+ 
+@@ -45,9 +49,15 @@ ysError ysWindowSystem::CreateWindowSystem(ysWindowSystem **newSystem, Platform
+     if (g_instance != nullptr) return YDS_ERROR_RETURN_STATIC(ysError::MultipleErrorSystems);
+ 
+     switch (platform) {
++#if defined(_WIN32)
+     case Platform::Windows:
+         *newSystem = new ysWindowsWindowSystem();
+         break;
++#else
++    case Platform::Linux:
++        *newSystem = new ysSDLWindowSystem();
++        break;
++#endif
+     default:
+         break;
+     }
+diff --git a/include/yds_compiler.h b/include/yds_compiler.h
+new file mode 100644
+index 00000000..d7b904c8
+--- /dev/null
++++ b/include/yds_compiler.h
+@@ -0,0 +1,96 @@
++/* yds_compiler.h - cross-platform compiler helpers */
++#ifndef YDS_COMPILER_H
++#define YDS_COMPILER_H
++
++#include <stdint.h>
++#include <stdlib.h>
++
++#if defined(_WIN32) || defined(_MSC_VER)
++#define YS_FORCEINLINE __forceinline
++#else
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++
++#define YS_FORCEINLINE inline __attribute__((always_inline))
++#ifndef __forceinline
++#define __forceinline YS_FORCEINLINE
++#endif
++
++static inline void* _aligned_malloc(size_t size, size_t alignment) {
++    void *p = nullptr;
++    if (alignment < sizeof(void *)) {
++        alignment = sizeof(void *);
++    }
++    if (posix_memalign(&p, alignment, size) != 0) return nullptr;
++    return p;
++}
++static inline void _aligned_free(void *p) { free(p); }
++
++static inline int strcpy_s(char *dest, size_t destsz, const char *src) {
++    if (!dest || destsz == 0) return 22;
++    if (!src) {
++        dest[0] = '\0';
++        return 22;
++    }
++    strncpy(dest, src, destsz - 1);
++    dest[destsz - 1] = '\0';
++    return 0;
++}
++
++template <size_t N>
++static inline int strcpy_s(char (&dest)[N], const char *src) {
++    return strcpy_s(dest, N, src);
++}
++
++static inline int strcat_s(char *dest, size_t destsz, const char *src) {
++    if (!dest || !src || destsz == 0) return 22;
++    const size_t len = strnlen(dest, destsz);
++    if (len >= destsz) return 34;
++    strncat(dest, src, destsz - len - 1);
++    dest[destsz - 1] = '\0';
++    return 0;
++}
++
++template <size_t N>
++static inline int strcat_s(char (&dest)[N], const char *src) {
++    return strcat_s(dest, N, src);
++}
++
++static inline int vsprintf_s(char *buf, size_t size, const char *fmt, va_list ap) {
++    if (!buf || !fmt || size == 0) return -1;
++    return vsnprintf(buf, size, fmt, ap);
++}
++
++static inline int sprintf_s(char *buf, size_t size, const char *fmt, ...) {
++    if (!buf || !fmt || size == 0) return -1;
++    va_list ap;
++    va_start(ap, fmt);
++    const int n = vsnprintf(buf, size, fmt, ap);
++    va_end(ap);
++    return n;
++}
++
++template <size_t N>
++static inline int sprintf_s(char (&buf)[N], const char *fmt, ...) {
++    va_list ap;
++    va_start(ap, fmt);
++    const int n = vsnprintf(buf, N, fmt, ap);
++    va_end(ap);
++    return n;
++}
++
++static inline int fopen_s(FILE **fp, const char *filename, const char *mode) {
++    if (!fp || !filename || !mode) return 22;
++    *fp = fopen(filename, mode);
++    return (*fp != nullptr) ? 0 : 2;
++}
++
++static inline int localtime_s(struct tm *result, const time_t *timep) {
++    if (!result || !timep) return 22;
++    return (localtime_r(timep, result) != nullptr) ? 0 : 22;
++}
++#endif
++
++#endif /* YDS_COMPILER_H */
+diff --git a/include/yds_opengl_sdl_context.h b/include/yds_opengl_sdl_context.h
+new file mode 100644
+index 00000000..35a99143
+--- /dev/null
++++ b/include/yds_opengl_sdl_context.h
+@@ -0,0 +1,34 @@
++#ifndef YDS_OPENGL_SDL_CONTEXT_H
++#define YDS_OPENGL_SDL_CONTEXT_H
++
++#include "yds_opengl_context.h"
++
++#include <SDL.h>
++
++class ysOpenGLDevice;
++
++class ysOpenGLSDLContext : public ysOpenGLVirtualContext {
++    friend ysOpenGLDevice;
++
++public:
++    ysOpenGLSDLContext();
++    virtual ~ysOpenGLSDLContext();
++
++    ysError CreateRenderingContext(ysOpenGLDevice *device, ysWindow *window, int major, int minor);
++
++    virtual ysError DestroyContext() override;
++    virtual ysError TransferContext(ysOpenGLVirtualContext *context) override;
++    virtual ysError SetContextMode(ContextMode mode) override;
++    virtual ysError SetContext(ysRenderingContext *realContext) override;
++    virtual ysError Present() override;
++
++protected:
++    SDL_Window *m_sdlWindow;
++    SDL_GLContext m_contextHandle;
++    ysOpenGLDevice *m_device;
++
++protected:
++    void LoadAllExtensions();
++};
++
++#endif /* YDS_OPENGL_SDL_CONTEXT_H */
+diff --git a/include/yds_sdl_audio_buffer.h b/include/yds_sdl_audio_buffer.h
+new file mode 100644
+index 00000000..7c2d6028
+--- /dev/null
++++ b/include/yds_sdl_audio_buffer.h
+@@ -0,0 +1,22 @@
++#ifndef YDS_SDL_AUDIO_BUFFER_H
++#define YDS_SDL_AUDIO_BUFFER_H
++
++#include "yds_audio_buffer.h"
++
++class ysSDLAudioBuffer : public ysAudioBuffer {
++public:
++    ysSDLAudioBuffer();
++    virtual ~ysSDLAudioBuffer();
++
++    virtual ysError Initialize(SampleOffset samples, const ysAudioParameters &parameters) override;
++    virtual ysError EditBuffer(void *data) override;
++    virtual ysError EditBufferSegment(void *data, SampleOffset samples, SampleOffset offset) override;
++    virtual ysError Destroy() override;
++
++    const void *GetBuffer() const { return m_buffer; }
++
++protected:
++    char *m_buffer;
++};
++
++#endif /* YDS_SDL_AUDIO_BUFFER_H */
+diff --git a/include/yds_sdl_audio_device.h b/include/yds_sdl_audio_device.h
+new file mode 100644
+index 00000000..fb7a9783
+--- /dev/null
++++ b/include/yds_sdl_audio_device.h
+@@ -0,0 +1,42 @@
++#ifndef YDS_SDL_AUDIO_DEVICE_H
++#define YDS_SDL_AUDIO_DEVICE_H
++
++#include "yds_audio_device.h"
++
++#include <SDL.h>
++#include <chrono>
++#include <mutex>
++
++class ysSDLAudioDevice : public ysAudioDevice {
++    friend class ysSDLAudioSystem;
++
++public:
++    ysSDLAudioDevice();
++    virtual ~ysSDLAudioDevice();
++
++    virtual ysAudioBuffer *CreateBuffer(const ysAudioParameters *parameters, SampleOffset size) override;
++
++    virtual ysAudioSource *CreateSource(const ysAudioParameters *parameters, SampleOffset size) override;
++    virtual ysAudioSource *CreateSource(ysAudioBuffer *sourceBuffer) override;
++
++    virtual void UpdateAudioSources() override;
++    virtual ysError DestroyAudioSource(ysAudioSource *&source) override;
++
++    bool OpenOutput();
++    void CloseOutput();
++
++    SampleOffset GetCallbackBufferSamples() const { return m_callbackSamples; }
++    void AdvanceFallbackClockIfHeadless();
++
++protected:
++    static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int len);
++    void MixAudio(int16_t *stereoOut, int frameCount);
++
++    SDL_AudioDeviceID m_sdlDeviceId;
++    int m_outputSampleRate;
++    SampleOffset m_callbackSamples;
++    std::mutex m_sourcesMutex;
++    std::chrono::steady_clock::time_point m_lastClockTick;
++};
++
++#endif /* YDS_SDL_AUDIO_DEVICE_H */
+diff --git a/include/yds_sdl_audio_source.h b/include/yds_sdl_audio_source.h
+new file mode 100644
+index 00000000..31ac5e0f
+--- /dev/null
++++ b/include/yds_sdl_audio_source.h
+@@ -0,0 +1,55 @@
++#ifndef YDS_SDL_AUDIO_SOURCE_H
++#define YDS_SDL_AUDIO_SOURCE_H
++
++#include "yds_audio_source.h"
++
++#include <atomic>
++#include <mutex>
++
++class ysSDLAudioDevice;
++
++class ysSDLAudioSource : public ysAudioSource {
++    friend ysSDLAudioDevice;
++
++public:
++    ysSDLAudioSource();
++    virtual ~ysSDLAudioSource();
++
++    virtual ysError LockEntireBuffer(void **buffer, SampleOffset *samples) override;
++    virtual ysError UnlockBuffer(void *buffer, SampleOffset samples) override;
++    virtual ysError LockBufferSegment(
++        SampleOffset offset,
++        SampleOffset samples,
++        void **segment1,
++        SampleOffset *size1,
++        void **segment2,
++        SampleOffset *size2) override;
++    virtual ysError UnlockBufferSegments(
++        void *segment1,
++        SampleOffset segment1Size,
++        void *segment2,
++        SampleOffset segment2Size) override;
++
++    virtual ysError SetDataBuffer(ysAudioBuffer *buffer) override;
++    virtual ysError SetMode(Mode mode) override;
++    virtual ysError SetVolume(float volume) override;
++    virtual ysError SetPan(float pan) override;
++
++    virtual SampleOffset GetCurrentPosition() override;
++    virtual SampleOffset GetCurrentWritePosition() override;
++    virtual void Seek(SampleOffset offset) override;
++
++    virtual ysError Destroy() override;
++
++    void InitializeBuffer(const ysAudioParameters &parameters, SampleOffset size, ysSDLAudioDevice *owner);
++    void MixInto(int16_t *stereoOut, int frameCount, int outputSampleRate);
++
++protected:
++    char *m_buffer;
++    SampleOffset m_byteSize;
++    std::atomic<SampleOffset> m_playCursor;
++    ysSDLAudioDevice *m_owner;
++    std::mutex m_mutex;
++};
++
++#endif /* YDS_SDL_AUDIO_SOURCE_H */
+diff --git a/include/yds_sdl_audio_system.h b/include/yds_sdl_audio_system.h
+new file mode 100644
+index 00000000..ba7501e4
+--- /dev/null
++++ b/include/yds_sdl_audio_system.h
+@@ -0,0 +1,17 @@
++#ifndef YDS_SDL_AUDIO_SYSTEM_H
++#define YDS_SDL_AUDIO_SYSTEM_H
++
++#include "yds_audio_system.h"
++
++class ysSDLAudioSystem : public ysAudioSystem {
++public:
++    ysSDLAudioSystem();
++    virtual ~ysSDLAudioSystem();
++
++    virtual void EnumerateDevices() override;
++    virtual void ConnectDevice(ysAudioDevice *device, ysWindow *windowAssociation) override;
++    virtual void ConnectDeviceConsole(ysAudioDevice *device) override;
++    virtual void DisconnectDevice(ysAudioDevice *device) override;
++};
++
++#endif /* YDS_SDL_AUDIO_SYSTEM_H */
+diff --git a/include/yds_sdl_audio_wave_file.h b/include/yds_sdl_audio_wave_file.h
+new file mode 100644
+index 00000000..36ab84ec
+--- /dev/null
++++ b/include/yds_sdl_audio_wave_file.h
+@@ -0,0 +1,24 @@
++#ifndef YDS_SDL_AUDIO_WAVE_FILE_H
++#define YDS_SDL_AUDIO_WAVE_FILE_H
++
++#include "yds_audio_file.h"
++
++#include <stdint.h>
++
++class ysSDLAudioWaveFile : public ysAudioFile {
++public:
++    ysSDLAudioWaveFile();
++    virtual ~ysSDLAudioWaveFile();
++
++    virtual Error OpenFile(const char *fname) override;
++    virtual Error CloseFile() override;
++
++protected:
++    virtual Error GenericRead(SampleOffset offset, SampleOffset size, void *buffer) override;
++
++protected:
++    uint8_t *m_wavBuffer;
++    uint32_t m_wavLength;
++};
++
++#endif /* YDS_SDL_AUDIO_WAVE_FILE_H */
+diff --git a/include/yds_sdl_input_system.h b/include/yds_sdl_input_system.h
+new file mode 100644
+index 00000000..0cf73f91
+--- /dev/null
++++ b/include/yds_sdl_input_system.h
+@@ -0,0 +1,26 @@
++#ifndef YDS_SDL_INPUT_SYSTEM_H
++#define YDS_SDL_INPUT_SYSTEM_H
++
++#include "yds_input_system.h"
++#include <SDL.h>
++
++class ysSDLInputSystem : public ysInputSystem {
++public:
++    ysSDLInputSystem();
++    virtual ~ysSDLInputSystem();
++
++    virtual ysError CreateDevices() override;
++    virtual ysInputDevice *CreateDevice(ysInputDevice::InputDeviceType type, int id) override;
++
++    virtual ysError CheckDeviceStatus(ysInputDevice *device) override;
++    virtual ysError CheckAllDevices() override;
++
++    ysKeyboard *GetPrimaryKeyboard() const { return m_primaryKeyboard; }
++    ysMouse *GetPrimaryMouse() const { return m_primaryMouse; }
++
++protected:
++    ysKeyboard *m_primaryKeyboard;
++    ysMouse *m_primaryMouse;
++};
++
++#endif /* YDS_SDL_INPUT_SYSTEM_H */
+diff --git a/include/yds_sdl_window.h b/include/yds_sdl_window.h
+new file mode 100644
+index 00000000..4dd87e70
+--- /dev/null
++++ b/include/yds_sdl_window.h
+@@ -0,0 +1,40 @@
++#ifndef YDS_SDL_WINDOW_H
++#define YDS_SDL_WINDOW_H
++
++#include "yds_window.h"
++#include <SDL.h>
++
++class ysSDLWindow : public ysWindow {
++    friend class ysSDLWindowSystem;
++public:
++    ysSDLWindow();
++    virtual ~ysSDLWindow();
++
++    SDL_Window *GetSDLWindow() const { return m_sdlWindow; }
++
++    virtual ysError InitializeWindow(
++        ysWindow *parent,
++        const char *title,
++        WindowStyle style,
++        int x,
++        int y,
++        int width,
++        int height,
++        ysMonitor *monitor) override;
++
++    virtual bool IsVisible() override;
++    virtual int GetScreenWidth() const override;
++    virtual int GetScreenHeight() const override;
++    virtual void ScreenToLocal(int &x, int &y) const override;
++    virtual void SetTitle(const char *title) override;
++    virtual bool SetWindowStyle(WindowStyle style) override;
++    virtual void Close() override;
++
++protected:
++    virtual void AL_SetSize(int width, int height) override;
++    virtual void AL_SetLocation(int x, int y) override;
++
++    SDL_Window *m_sdlWindow;
++};
++
++#endif /* YDS_SDL_WINDOW_H */
+diff --git a/include/yds_sdl_window_system.h b/include/yds_sdl_window_system.h
+new file mode 100644
+index 00000000..d511e31a
+--- /dev/null
++++ b/include/yds_sdl_window_system.h
+@@ -0,0 +1,29 @@
++#ifndef YDS_SDL_WINDOW_SYSTEM_H
++#define YDS_SDL_WINDOW_SYSTEM_H
++
++#include "yds_window_system.h"
++
++#include <SDL.h>
++
++class ysSDLWindow;
++
++class ysSDLWindowSystem : public ysWindowSystem {
++public:
++    ysSDLWindowSystem();
++    virtual ~ysSDLWindowSystem();
++
++    virtual ysError NewWindow(ysWindow **window) override;
++    virtual ysMonitor *NewMonitor() override;
++    virtual void ProcessMessages() override;
++    virtual void SurveyMonitors() override;
++    virtual void ConnectInstance(void *genericInstanceConnection) override;
++
++    virtual void ConfineCursor(ysWindow *window) override;
++    virtual void ReleaseCursor() override;
++    virtual void SetCursorVisible(bool visible) override;
++
++protected:
++    ysSDLWindow *FindWindowById(Uint32 windowId);
++};
++
++#endif /* YDS_SDL_WINDOW_SYSTEM_H */
+diff --git a/include/yds_vulkan_sdl_context.h b/include/yds_vulkan_sdl_context.h
+new file mode 100644
+index 00000000..e1d093d8
+--- /dev/null
++++ b/include/yds_vulkan_sdl_context.h
+@@ -0,0 +1,18 @@
++#ifndef YDS_VULKAN_SDL_CONTEXT_H
++#define YDS_VULKAN_SDL_CONTEXT_H
++
++#include "yds_vulkan_context.h"
++#include <SDL.h>
++
++class ysVulkanDevice;
++class ysVulkanSDLContext : public ysVulkanContext {
++    friend class ysVulkanDevice;
++public:
++    ysVulkanSDLContext();
++    virtual ~ysVulkanSDLContext();
++
++    virtual ysError Create(ysVulkanDevice *device, ysWindow *window) override;
++    virtual ysError Destroy() override;
++};
++
++#endif /* YDS_VULKAN_SDL_CONTEXT_H */
+diff --git a/src/yds_opengl_sdl_context.cpp b/src/yds_opengl_sdl_context.cpp
+new file mode 100644
+index 00000000..8d8548dc
+--- /dev/null
++++ b/src/yds_opengl_sdl_context.cpp
+@@ -0,0 +1,237 @@
++#include "../include/yds_opengl_sdl_context.h"
++
++#include "../include/yds_opengl_device.h"
++#include "../include/yds_sdl_window.h"
++
++#include <iostream>
++
++ysOpenGLSDLContext::ysOpenGLSDLContext()
++    : ysOpenGLVirtualContext(ysWindowSystemObject::Platform::Linux)
++{
++    m_sdlWindow = nullptr;
++    m_contextHandle = nullptr;
++    m_device = nullptr;
++    m_isRealContext = false;
++}
++
++ysOpenGLSDLContext::~ysOpenGLSDLContext() {
++    /* void */
++}
++
++ysError ysOpenGLSDLContext::CreateRenderingContext(
++    ysOpenGLDevice *device,
++    ysWindow *window,
++    int major,
++    int minor)
++{
++    YDS_ERROR_DECLARE("CreateRenderingContext");
++
++    if (window->GetPlatform() != ysWindowSystemObject::Platform::Linux) {
++        return YDS_ERROR_RETURN(ysError::IncompatiblePlatforms);
++    }
++
++    ysSDLWindow *sdlWindow = static_cast<ysSDLWindow *>(window);
++    SDL_Window *win = sdlWindow->GetSDLWindow();
++    if (win == nullptr) {
++        return YDS_ERROR_RETURN(ysError::InvalidParameter);
++    }
++
++    m_device = nullptr;
++    m_sdlWindow = nullptr;
++    m_targetWindow = nullptr;
++    m_contextHandle = nullptr;
++    m_isRealContext = false;
++
++    if (device->UpdateContext() == nullptr) {
++        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
++        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
++        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
++        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
++
++        m_contextHandle = SDL_GL_CreateContext(win);
++        if (m_contextHandle == nullptr) {
++            std::cerr << "SDL_GL_CreateContext failed: " << SDL_GetError() << std::endl;
++            return YDS_ERROR_RETURN(ysError::CouldNotCreateContext);
++        }
++
++        if (SDL_GL_MakeCurrent(win, m_contextHandle) != 0) {
++            SDL_GL_DeleteContext(m_contextHandle);
++            m_contextHandle = nullptr;
++            return YDS_ERROR_RETURN(ysError::CouldNotActivateContext);
++        }
++
++        SDL_GL_SetSwapInterval(1);
++
++        m_isRealContext = true;
++        device->UpdateContext();
++    }
++
++    m_device = device;
++    m_sdlWindow = win;
++    m_targetWindow = window;
++
++    LoadAllExtensions();
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysOpenGLSDLContext::DestroyContext() {
++    YDS_ERROR_DECLARE("DestroyContext");
++
++    if (m_sdlWindow != nullptr) {
++        SDL_GL_MakeCurrent(m_sdlWindow, nullptr);
++    }
++
++    if (m_contextHandle != nullptr) {
++        SDL_GL_DeleteContext(m_contextHandle);
++        m_contextHandle = nullptr;
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysOpenGLSDLContext::TransferContext(ysOpenGLVirtualContext *context) {
++    YDS_ERROR_DECLARE("TransferContext");
++
++    if (context->GetPlatform() != ysWindowSystemObject::Platform::Linux) {
++        return YDS_ERROR_RETURN(ysError::IncompatiblePlatforms);
++    }
++
++    ysOpenGLSDLContext *sdlContext = static_cast<ysOpenGLSDLContext *>(context);
++    sdlContext->m_contextHandle = m_contextHandle;
++    sdlContext->m_isRealContext = true;
++
++    m_isRealContext = false;
++    m_contextHandle = nullptr;
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysOpenGLSDLContext::SetContextMode(ContextMode mode) {
++    YDS_ERROR_DECLARE("SetContextMode");
++
++    ysWindow *window = GetWindow();
++    if (window == nullptr) {
++        return YDS_ERROR_RETURN(ysError::InvalidParameter);
++    }
++
++    if (mode == ysRenderingContext::ContextMode::Fullscreen) {
++        window->SetWindowStyle(ysWindow::WindowStyle::Fullscreen);
++    }
++    else if (mode == ysRenderingContext::ContextMode::Windowed) {
++        window->SetWindowStyle(ysWindow::WindowStyle::Windowed);
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysOpenGLSDLContext::SetContext(ysRenderingContext *realContext) {
++    YDS_ERROR_DECLARE("SetContext");
++
++    if (realContext != nullptr) {
++        ysOpenGLSDLContext *realOpenglContext = static_cast<ysOpenGLSDLContext *>(realContext);
++        if (SDL_GL_MakeCurrent(m_sdlWindow, realOpenglContext->m_contextHandle) != 0) {
++            return YDS_ERROR_RETURN(ysError::CouldNotActivateContext);
++        }
++    }
++    else if (m_sdlWindow != nullptr) {
++        SDL_GL_MakeCurrent(m_sdlWindow, nullptr);
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysOpenGLSDLContext::Present() {
++    YDS_ERROR_DECLARE("Present");
++
++    if (m_sdlWindow == nullptr) {
++        return YDS_ERROR_RETURN(ysError::NoContext);
++    }
++
++    SDL_GL_SwapWindow(m_sdlWindow);
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++void ysOpenGLSDLContext::LoadAllExtensions() {
++    glGenBuffers = (PFNGLGENBUFFERSPROC)SDL_GL_GetProcAddress("glGenBuffers");
++    glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)SDL_GL_GetProcAddress("glDeleteBuffers");
++    glBindBuffer = (PFNGLBINDBUFFERPROC)SDL_GL_GetProcAddress("glBindBuffer");
++    glBindBufferRange = (PFNGLBINDBUFFERRANGEPROC)SDL_GL_GetProcAddress("glBindBufferRange");
++    glBufferData = (PFNGLBUFFERDATAPROC)SDL_GL_GetProcAddress("glBufferData");
++    glGenVertexArrays = (PFNGLGENVERTEXARRAYSPROC)SDL_GL_GetProcAddress("glGenVertexArrays");
++    glDeleteVertexArrays = (PFNGLDELETEVERTEXARRAYSPROC)SDL_GL_GetProcAddress("glDeleteVertexArrays");
++    glBindVertexArray = (PFNGLBINDVERTEXARRAYPROC)SDL_GL_GetProcAddress("glBindVertexArray");
++    glEnableVertexAttribArray = (PFNGLENABLEVERTEXATTRIBARRAYPROC)SDL_GL_GetProcAddress("glEnableVertexAttribArray");
++    glVertexAttribPointer = (PFNGLVERTEXATTRIBPOINTERPROC)SDL_GL_GetProcAddress("glVertexAttribPointer");
++    glVertexAttribIPointer = (PFNGLVERTEXATTRIBIPOINTERPROC)SDL_GL_GetProcAddress("glVertexAttribIPointer");
++    glVertexAttrib3f = (PFNGLVERTEXATTRIB3FPROC)SDL_GL_GetProcAddress("glVertexAttrib3f");
++    glVertexAttrib4f = (PFNGLVERTEXATTRIB4FPROC)SDL_GL_GetProcAddress("glVertexAttrib4f");
++
++    glDeleteShader = (PFNGLDELETESHADERPROC)SDL_GL_GetProcAddress("glDeleteShader");
++    glDeleteProgram = (PFNGLDELETEPROGRAMPROC)SDL_GL_GetProcAddress("glDeleteProgram");
++
++    glCreateShader = (PFNGLCREATESHADERPROC)SDL_GL_GetProcAddress("glCreateShader");
++    glShaderSource = (PFNGLSHADERSOURCEPROC)SDL_GL_GetProcAddress("glShaderSource");
++    glCompileShader = (PFNGLCOMPILESHADERPROC)SDL_GL_GetProcAddress("glCompileShader");
++    glCreateProgram = (PFNGLCREATEPROGRAMPROC)SDL_GL_GetProcAddress("glCreateProgram");
++    glAttachShader = (PFNGLATTACHSHADERPROC)SDL_GL_GetProcAddress("glAttachShader");
++    glDetachShader = (PFNGLDETACHSHADERPROC)SDL_GL_GetProcAddress("glDetachShader");
++    glLinkProgram = (PFNGLLINKPROGRAMPROC)SDL_GL_GetProcAddress("glLinkProgram");
++    glUseProgram = (PFNGLUSEPROGRAMPROC)SDL_GL_GetProcAddress("glUseProgram");
++    glBindAttribLocation = (PFNGLBINDATTRIBLOCATIONPROC)SDL_GL_GetProcAddress("glBindAttribLocation");
++    glBindFragDataLocation = (PFNGLBINDFRAGDATALOCATIONPROC)SDL_GL_GetProcAddress("glBindFragDataLocation");
++    glGetFragDataLocation = (PFNGLGETFRAGDATALOCATIONPROC)SDL_GL_GetProcAddress("glGetFragDataLocation");
++    glGetUniformLocation = (PFNGLGETUNIFORMLOCATIONPROC)SDL_GL_GetProcAddress("glGetUniformLocation");
++    glGetShaderiv = (PFNGLGETSHADERIVPROC)SDL_GL_GetProcAddress("glGetShaderiv");
++    glGetShaderInfoLog = (PFNGLGETSHADERINFOLOGPROC)SDL_GL_GetProcAddress("glGetShaderInfoLog");
++    glDrawBuffers = (PFNGLDRAWBUFFERSPROC)SDL_GL_GetProcAddress("glDrawBuffers");
++
++    glUniform4fv = (PFNGLUNIFORM4FVPROC)SDL_GL_GetProcAddress("glUniform4fv");
++    glUniform3fv = (PFNGLUNIFORM3FVPROC)SDL_GL_GetProcAddress("glUniform3fv");
++    glUniform2fv = (PFNGLUNIFORM2FVPROC)SDL_GL_GetProcAddress("glUniform2fv");
++    glUniform4f = (PFNGLUNIFORM4FPROC)SDL_GL_GetProcAddress("glUniform4f");
++    glUniform3f = (PFNGLUNIFORM3FPROC)SDL_GL_GetProcAddress("glUniform3f");
++    glUniform2f = (PFNGLUNIFORM2FPROC)SDL_GL_GetProcAddress("glUniform2f");
++    glUniform1f = (PFNGLUNIFORM1FPROC)SDL_GL_GetProcAddress("glUniform1f");
++    glUniform1i = (PFNGLUNIFORM1IPROC)SDL_GL_GetProcAddress("glUniform1i");
++
++    glUniformMatrix4fv = (PFNGLUNIFORMMATRIX4FVPROC)SDL_GL_GetProcAddress("glUniformMatrix4fv");
++    glUniformMatrix3fv = (PFNGLUNIFORMMATRIX3FVPROC)SDL_GL_GetProcAddress("glUniformMatrix3fv");
++
++    glGetProgramiv = (PFNGLGETPROGRAMIVPROC)SDL_GL_GetProcAddress("glGetProgramiv");
++
++    glGetActiveUniformName = (PFNGLGETACTIVEUNIFORMNAMEPROC)SDL_GL_GetProcAddress("glGetActiveUniformName");
++    glGetActiveUniformsiv = (PFNGLGETACTIVEUNIFORMSIVPROC)SDL_GL_GetProcAddress("glGetActiveUniformsiv");
++    glGetActiveUniform = (PFNGLGETACTIVEUNIFORMPROC)SDL_GL_GetProcAddress("glGetActiveUniform");
++
++    glMapBuffer = (PFNGLMAPBUFFERPROC)SDL_GL_GetProcAddress("glMapBuffer");
++    glMapBufferRange = (PFNGLMAPBUFFERRANGEPROC)SDL_GL_GetProcAddress("glMapBufferRange");
++    glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)SDL_GL_GetProcAddress("glUnmapBuffer");
++
++    glDrawElementsBaseVertex = (PFNGLDRAWELEMENTSBASEVERTEXPROC)SDL_GL_GetProcAddress("glDrawElementsBaseVertex");
++
++    glActiveTexture = (PFNGLACTIVETEXTUREPROC)SDL_GL_GetProcAddress("glActiveTexture");
++    glGenerateMipmap = (PFNGLGENERATEMIPMAPPROC)SDL_GL_GetProcAddress("glGenerateMipmap");
++
++    glTexImage2DMultisample = (PFNGLTEXIMAGE2DMULTISAMPLEPROC)SDL_GL_GetProcAddress("glTexImage2DMultisample");
++
++    glGenRenderbuffers = (PFNGLGENRENDERBUFFERSPROC)SDL_GL_GetProcAddress("glGenRenderbuffers");
++    glDeleteRenderbuffers = (PFNGLDELETERENDERBUFFERSPROC)SDL_GL_GetProcAddress("glDeleteRenderbuffers");
++    glBindRenderbuffer = (PFNGLBINDRENDERBUFFERPROC)SDL_GL_GetProcAddress("glBindRenderbuffer");
++    glRenderbufferStorage = (PFNGLRENDERBUFFERSTORAGEPROC)SDL_GL_GetProcAddress("glRenderbufferStorage");
++    glRenderbufferStorageMultisample = (PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC)SDL_GL_GetProcAddress("glRenderbufferStorageMultisample");
++    glCopyBufferSubData = (PFNGLCOPYBUFFERSUBDATAPROC)SDL_GL_GetProcAddress("glCopyBufferSubData");
++    glBufferSubData = (PFNGLBUFFERSUBDATAPROC)SDL_GL_GetProcAddress("glBufferSubData");
++
++    glGenFramebuffers = (PFNGLGENFRAMEBUFFERSPROC)SDL_GL_GetProcAddress("glGenFramebuffers");
++    glDeleteFramebuffers = (PFNGLDELETERENDERBUFFERSPROC)SDL_GL_GetProcAddress("glDeleteFramebuffers");
++    glBindFramebuffer = (PFNGLBINDFRAMEBUFFERPROC)SDL_GL_GetProcAddress("glBindFramebuffer");
++    glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)SDL_GL_GetProcAddress("glFramebufferTexture2D");
++    glFramebufferRenderbuffer = (PFNGLFRAMEBUFFERRENDERBUFFERPROC)SDL_GL_GetProcAddress("glFramebufferRenderbuffer");
++    glCheckFramebufferStatus = (PFNGLCHECKFRAMEBUFFERSTATUSPROC)SDL_GL_GetProcAddress("glCheckFramebufferStatus");
++
++    glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)SDL_GL_GetProcAddress("glBlitFramebuffer");
++
++    glBlendEquation = (PFNGLBLENDEQUATIONPROC)SDL_GL_GetProcAddress("glBlendEquation");
++}
+diff --git a/src/yds_sdl_audio_buffer.cpp b/src/yds_sdl_audio_buffer.cpp
+new file mode 100644
+index 00000000..96530bbb
+--- /dev/null
++++ b/src/yds_sdl_audio_buffer.cpp
+@@ -0,0 +1,63 @@
++#include "../include/yds_sdl_audio_buffer.h"
++
++#include <string.h>
++
++ysSDLAudioBuffer::ysSDLAudioBuffer() : ysAudioBuffer(API::SDL) {
++    m_buffer = nullptr;
++}
++
++ysSDLAudioBuffer::~ysSDLAudioBuffer() {
++    Destroy();
++}
++
++ysError ysSDLAudioBuffer::Initialize(SampleOffset samples, const ysAudioParameters &parameters) {
++    YDS_ERROR_DECLARE("Initialize");
++
++    YDS_NESTED_ERROR_CALL(ysAudioBuffer::Initialize(samples, parameters));
++
++    Destroy();
++
++    const SampleOffset bufferSize = GetBufferSize();
++    if (bufferSize > 0) {
++        m_buffer = new char[bufferSize];
++        memset(m_buffer, 0, bufferSize);
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioBuffer::EditBuffer(void *data) {
++    YDS_ERROR_DECLARE("EditBuffer");
++
++    if (m_buffer != nullptr && data != nullptr && GetBufferSize() > 0) {
++        memcpy(m_buffer, data, GetBufferSize());
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioBuffer::EditBufferSegment(void *data, SampleOffset samples, SampleOffset offset) {
++    YDS_ERROR_DECLARE("EditBufferSegment");
++
++    if (m_buffer == nullptr || data == nullptr) {
++        return YDS_ERROR_RETURN(ysError::InvalidParameter);
++    }
++    if (offset + samples > m_samples) {
++        return YDS_ERROR_RETURN(ysError::OutOfBounds);
++    }
++
++    const SampleOffset byteOffset = m_audioParameters.GetSizeFromSamples(offset);
++    const SampleOffset byteSize = m_audioParameters.GetSizeFromSamples(samples);
++    memcpy(m_buffer + byteOffset, data, byteSize);
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioBuffer::Destroy() {
++    YDS_ERROR_DECLARE("Destroy");
++
++    delete[] m_buffer;
++    m_buffer = nullptr;
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
+diff --git a/src/yds_sdl_audio_device.cpp b/src/yds_sdl_audio_device.cpp
+new file mode 100644
+index 00000000..1ffc7f90
+--- /dev/null
++++ b/src/yds_sdl_audio_device.cpp
+@@ -0,0 +1,146 @@
++#include "../include/yds_sdl_audio_device.h"
++
++#include "../include/yds_sdl_audio_buffer.h"
++#include "../include/yds_sdl_audio_source.h"
++
++#include <string.h>
++
++ysSDLAudioDevice::ysSDLAudioDevice() : ysAudioDevice(API::SDL) {
++    m_sdlDeviceId = 0;
++    m_outputSampleRate = 44100;
++    m_callbackSamples = 512;
++    m_lastClockTick = std::chrono::steady_clock::now();
++}
++
++ysSDLAudioDevice::~ysSDLAudioDevice() {
++    CloseOutput();
++}
++
++bool ysSDLAudioDevice::OpenOutput() {
++    if (m_sdlDeviceId != 0) {
++        return true;
++    }
++
++    SDL_AudioSpec desired{};
++    desired.freq = 44100;
++    desired.format = AUDIO_S16SYS;
++    desired.channels = 2;
++    desired.samples = 512;
++    desired.callback = &ysSDLAudioDevice::AudioCallback;
++    desired.userdata = this;
++
++    SDL_AudioSpec obtained{};
++    m_sdlDeviceId = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
++    if (m_sdlDeviceId != 0) {
++        m_outputSampleRate = obtained.freq > 0 ? obtained.freq : 44100;
++        m_callbackSamples = obtained.samples > 0 ? obtained.samples : 512;
++        SDL_PauseAudioDevice(m_sdlDeviceId, 0);
++        return true;
++    }
++
++    m_lastClockTick = std::chrono::steady_clock::now();
++    return false;
++}
++
++void ysSDLAudioDevice::CloseOutput() {
++    if (m_sdlDeviceId != 0) {
++        SDL_LockAudioDevice(m_sdlDeviceId);
++        SDL_UnlockAudioDevice(m_sdlDeviceId);
++        SDL_CloseAudioDevice(m_sdlDeviceId);
++        m_sdlDeviceId = 0;
++    }
++}
++
++ysAudioBuffer *ysSDLAudioDevice::CreateBuffer(const ysAudioParameters *parameters, SampleOffset size) {
++    ysSDLAudioBuffer *newBuffer = m_audioBuffers.NewGeneric<ysSDLAudioBuffer>();
++    newBuffer->Initialize(size, *parameters);
++    return newBuffer;
++}
++
++ysAudioSource *ysSDLAudioDevice::CreateSource(const ysAudioParameters *parameters, SampleOffset size) {
++    std::lock_guard<std::mutex> lock(m_sourcesMutex);
++
++    ysSDLAudioSource *newSource = m_audioSources.NewGeneric<ysSDLAudioSource>();
++    newSource->InitializeBuffer(*parameters, size, this);
++    return newSource;
++}
++
++ysAudioSource *ysSDLAudioDevice::CreateSource(ysAudioBuffer *sourceBuffer) {
++    ysAudioSource *newSource = CreateSource(
++        sourceBuffer->GetAudioParameters(),
++        sourceBuffer->GetSampleCount());
++    newSource->SetDataBuffer(sourceBuffer);
++    return newSource;
++}
++
++ysError ysSDLAudioDevice::DestroyAudioSource(ysAudioSource *&source) {
++    std::lock_guard<std::mutex> lock(m_sourcesMutex);
++    return ysAudioDevice::DestroyAudioSource(source);
++}
++
++void ysSDLAudioDevice::UpdateAudioSources() {
++    std::lock_guard<std::mutex> lock(m_sourcesMutex);
++
++    const int sourceCount = m_audioSources.GetNumObjects();
++    for (int i = sourceCount - 1; i >= 0; --i) {
++        ysSDLAudioSource *src = static_cast<ysSDLAudioSource *>(m_audioSources.Get(i));
++        if (src != nullptr && src->GetBufferMode() == ysAudioSource::Mode::PlayOnce) {
++            if (src->GetBufferMode() == ysAudioSource::Mode::Stop) {
++                src->Destroy();
++                m_audioSources.Delete(src->GetIndex());
++            }
++        }
++    }
++}
++
++void ysSDLAudioDevice::AdvanceFallbackClockIfHeadless() {
++    if (m_sdlDeviceId != 0) return;
++
++    const auto now = std::chrono::steady_clock::now();
++    const double elapsed = std::chrono::duration<double>(now - m_lastClockTick).count();
++    if (elapsed < 0.002) return;
++
++    const SampleOffset advance = static_cast<SampleOffset>(elapsed * m_outputSampleRate);
++    if (advance == 0) return;
++
++    m_lastClockTick = now;
++
++    std::lock_guard<std::mutex> lock(m_sourcesMutex);
++    const int sourceCount = m_audioSources.GetNumObjects();
++    for (int i = 0; i < sourceCount; ++i) {
++        ysSDLAudioSource *src = static_cast<ysSDLAudioSource *>(m_audioSources.Get(i));
++        if (src != nullptr && src->GetBufferSize() > 0 &&
++            (src->GetBufferMode() == ysAudioSource::Mode::Loop ||
++             src->GetBufferMode() == ysAudioSource::Mode::Play ||
++             src->GetBufferMode() == ysAudioSource::Mode::PlayOnce))
++        {
++            const SampleOffset cur = src->m_playCursor.load(std::memory_order_relaxed);
++            src->m_playCursor.store((cur + advance) % src->GetBufferSize(), std::memory_order_relaxed);
++        }
++    }
++}
++
++void SDLCALL ysSDLAudioDevice::AudioCallback(void *userdata, Uint8 *stream, int len) {
++    ysSDLAudioDevice *device = static_cast<ysSDLAudioDevice *>(userdata);
++    memset(stream, 0, len);
++
++    if (device != nullptr) {
++        const int frameCount = len / (2 * static_cast<int>(sizeof(int16_t)));
++        device->MixAudio(reinterpret_cast<int16_t *>(stream), frameCount);
++    }
++}
++
++void ysSDLAudioDevice::MixAudio(int16_t *stereoOut, int frameCount) {
++    std::unique_lock<std::mutex> lock(m_sourcesMutex, std::try_to_lock);
++    if (!lock.owns_lock()) {
++        return;
++    }
++
++    const int sourceCount = m_audioSources.GetNumObjects();
++    for (int i = 0; i < sourceCount; ++i) {
++        ysSDLAudioSource *src = static_cast<ysSDLAudioSource *>(m_audioSources.Get(i));
++        if (src != nullptr) {
++            src->MixInto(stereoOut, frameCount, m_outputSampleRate);
++        }
++    }
++}
+diff --git a/src/yds_sdl_audio_source.cpp b/src/yds_sdl_audio_source.cpp
+new file mode 100644
+index 00000000..a42628df
+--- /dev/null
++++ b/src/yds_sdl_audio_source.cpp
+@@ -0,0 +1,236 @@
++#include "../include/yds_sdl_audio_source.h"
++
++#include "../include/yds_sdl_audio_buffer.h"
++#include "../include/yds_sdl_audio_device.h"
++
++#include <algorithm>
++#include <cmath>
++#include <string.h>
++
++ysSDLAudioSource::ysSDLAudioSource() : ysAudioSource(API::SDL) {
++    m_buffer = nullptr;
++    m_byteSize = 0;
++    m_playCursor.store(0, std::memory_order_relaxed);
++    m_owner = nullptr;
++}
++
++ysSDLAudioSource::~ysSDLAudioSource() {
++    Destroy();
++}
++
++void ysSDLAudioSource::InitializeBuffer(
++    const ysAudioParameters &parameters,
++    SampleOffset size,
++    ysSDLAudioDevice *owner)
++{
++    std::lock_guard<std::mutex> lock(m_mutex);
++
++    delete[] m_buffer;
++    m_buffer = nullptr;
++
++    m_owner = owner;
++    m_audioParameters = parameters;
++    m_bufferSize = size;
++    m_byteSize = parameters.GetSizeFromSamples(size);
++    m_playCursor.store(0, std::memory_order_relaxed);
++
++    if (m_byteSize > 0) {
++        m_buffer = new char[m_byteSize];
++        memset(m_buffer, 0, m_byteSize);
++    }
++}
++
++ysError ysSDLAudioSource::LockEntireBuffer(void **buffer, SampleOffset *samples) {
++    YDS_ERROR_DECLARE("LockEntireBuffer");
++
++    m_mutex.lock();
++    const ysError err = ysAudioSource::LockEntireBuffer(buffer, samples);
++    if (err != ysError::None) {
++        m_mutex.unlock();
++        return YDS_ERROR_RETURN(err);
++    }
++
++    *buffer = m_buffer;
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioSource::UnlockBuffer(void *buffer, SampleOffset samples) {
++    YDS_ERROR_DECLARE("UnlockBuffer");
++
++    const ysError err = ysAudioSource::UnlockBuffer(buffer, samples);
++    m_mutex.unlock();
++    return YDS_ERROR_RETURN(err);
++}
++
++ysError ysSDLAudioSource::LockBufferSegment(
++    SampleOffset offset,
++    SampleOffset samples,
++    void **segment1,
++    SampleOffset *size1,
++    void **segment2,
++    SampleOffset *size2)
++{
++    YDS_ERROR_DECLARE("LockBufferSegment");
++
++    m_mutex.lock();
++    const ysError err = ysAudioSource::LockBufferSegment(
++        offset, samples, segment1, size1, segment2, size2);
++    if (err != ysError::None) {
++        m_mutex.unlock();
++        return YDS_ERROR_RETURN(err);
++    }
++
++    const SampleOffset byteOffset = m_audioParameters.GetSizeFromSamples(offset);
++    *segment1 = (m_buffer != nullptr) ? (m_buffer + byteOffset) : nullptr;
++    *segment2 = (m_lockSegment2Size > 0 && m_buffer != nullptr) ? m_buffer : nullptr;
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioSource::UnlockBufferSegments(
++    void *segment1,
++    SampleOffset segment1Size,
++    void *segment2,
++    SampleOffset segment2Size)
++{
++    YDS_ERROR_DECLARE("UnlockBufferSegments");
++
++    const ysError err = ysAudioSource::UnlockBufferSegments(
++        segment1, segment1Size, segment2, segment2Size);
++    m_mutex.unlock();
++    return YDS_ERROR_RETURN(err);
++}
++
++ysError ysSDLAudioSource::SetDataBuffer(ysAudioBuffer *buffer) {
++    YDS_ERROR_DECLARE("SetDataBuffer");
++
++    YDS_NESTED_ERROR_CALL(ysAudioSource::SetDataBuffer(buffer));
++
++    ysSDLAudioBuffer *sdlBuffer = static_cast<ysSDLAudioBuffer *>(buffer);
++    void *target = nullptr;
++    SampleOffset samples = 0;
++    YDS_NESTED_ERROR_CALL(LockEntireBuffer(&target, &samples));
++    if (target != nullptr && sdlBuffer->GetBuffer() != nullptr) {
++        const SampleOffset copyBytes = std::min(m_byteSize, sdlBuffer->GetBufferSize());
++        memcpy(target, sdlBuffer->GetBuffer(), copyBytes);
++    }
++    YDS_NESTED_ERROR_CALL(UnlockBuffer(target, samples));
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioSource::SetMode(Mode mode) {
++    YDS_ERROR_DECLARE("SetMode");
++
++    std::lock_guard<std::mutex> lock(m_mutex);
++    YDS_NESTED_ERROR_CALL(ysAudioSource::SetMode(mode));
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioSource::SetVolume(float volume) {
++    YDS_ERROR_DECLARE("SetVolume");
++
++    std::lock_guard<std::mutex> lock(m_mutex);
++    YDS_NESTED_ERROR_CALL(ysAudioSource::SetVolume(volume));
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLAudioSource::SetPan(float pan) {
++    YDS_ERROR_DECLARE("SetPan");
++
++    std::lock_guard<std::mutex> lock(m_mutex);
++    YDS_NESTED_ERROR_CALL(ysAudioSource::SetPan(pan));
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++SampleOffset ysSDLAudioSource::GetCurrentPosition() {
++    if (m_owner != nullptr) {
++        m_owner->AdvanceFallbackClockIfHeadless();
++    }
++    return m_playCursor.load(std::memory_order_relaxed);
++}
++
++SampleOffset ysSDLAudioSource::GetCurrentWritePosition() {
++    if (m_owner != nullptr) {
++        m_owner->AdvanceFallbackClockIfHeadless();
++    }
++    if (m_bufferSize == 0) return 0;
++
++    const SampleOffset lead = (m_owner != nullptr) ? m_owner->GetCallbackBufferSamples() : 512;
++    return (m_playCursor.load(std::memory_order_relaxed) + lead) % m_bufferSize;
++}
++
++void ysSDLAudioSource::Seek(SampleOffset offset) {
++    if (m_bufferSize == 0) return;
++    m_playCursor.store(offset % m_bufferSize, std::memory_order_relaxed);
++}
++
++ysError ysSDLAudioSource::Destroy() {
++    YDS_ERROR_DECLARE("Destroy");
++
++    std::lock_guard<std::mutex> lock(m_mutex);
++    YDS_NESTED_ERROR_CALL(ysAudioSource::Destroy());
++
++    delete[] m_buffer;
++    m_buffer = nullptr;
++    m_byteSize = 0;
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++void ysSDLAudioSource::MixInto(int16_t *stereoOut, int frameCount, int outputSampleRate) {
++    std::unique_lock<std::mutex> lock(m_mutex, std::try_to_lock);
++    if (!lock.owns_lock()) {
++        return;
++    }
++
++    if (m_buffer == nullptr || m_bufferSize == 0) return;
++    if (m_bufferMode != Mode::Play && m_bufferMode != Mode::Loop && m_bufferMode != Mode::PlayOnce) {
++        return;
++    }
++    if (m_audioParameters.m_bitsPerSample != 16 || m_audioParameters.m_channelCount < 1) {
++        return;
++    }
++
++    (void)outputSampleRate;
++
++    const int16_t *samples = reinterpret_cast<const int16_t *>(m_buffer);
++    const int channels = m_audioParameters.m_channelCount;
++    const float panClamped = std::max(-1.0f, std::min(1.0f, m_pan));
++    const float leftGain = m_volume * std::min(1.0f, 1.0f - panClamped);
++    const float rightGain = m_volume * std::min(1.0f, 1.0f + panClamped);
++
++    SampleOffset cursor = m_playCursor.load(std::memory_order_relaxed);
++    for (int i = 0; i < frameCount; ++i) {
++        if (cursor >= m_bufferSize) {
++            if (m_bufferMode == Mode::Loop) {
++                cursor %= m_bufferSize;
++            }
++            else {
++                m_bufferMode = Mode::Stop;
++                break;
++            }
++        }
++
++        const int32_t sampleL = samples[cursor * channels];
++        const int32_t sampleR = (channels > 1) ? samples[cursor * channels + 1] : sampleL;
++
++        const int32_t mixedL = static_cast<int32_t>(stereoOut[i * 2 + 0]) +
++            static_cast<int32_t>(sampleL * leftGain);
++        const int32_t mixedR = static_cast<int32_t>(stereoOut[i * 2 + 1]) +
++            static_cast<int32_t>(sampleR * rightGain);
++
++        stereoOut[i * 2 + 0] = static_cast<int16_t>(std::max(-32768, std::min(32767, mixedL)));
++        stereoOut[i * 2 + 1] = static_cast<int16_t>(std::max(-32768, std::min(32767, mixedR)));
++
++        ++cursor;
++        if (cursor >= m_bufferSize && m_bufferMode == Mode::Loop) {
++            cursor = 0;
++        }
++    }
++
++    m_playCursor.store(cursor % m_bufferSize, std::memory_order_relaxed);
++}
+diff --git a/src/yds_sdl_audio_system.cpp b/src/yds_sdl_audio_system.cpp
+new file mode 100644
+index 00000000..8b1bbfbf
+--- /dev/null
++++ b/src/yds_sdl_audio_system.cpp
+@@ -0,0 +1,47 @@
++#include "../include/yds_sdl_audio_system.h"
++
++#include "../include/yds_sdl_audio_device.h"
++
++#include <SDL.h>
++
++ysSDLAudioSystem::ysSDLAudioSystem() : ysAudioSystem(API::SDL) {
++    SDL_InitSubSystem(SDL_INIT_AUDIO);
++}
++
++ysSDLAudioSystem::~ysSDLAudioSystem() {
++    for (int i = 0; i < m_devices.GetNumObjects(); ++i) {
++        ysSDLAudioDevice *dev = static_cast<ysSDLAudioDevice *>(m_devices.Get(i));
++        if (dev != nullptr) {
++            dev->CloseOutput();
++        }
++    }
++    SDL_QuitSubSystem(SDL_INIT_AUDIO);
++}
++
++void ysSDLAudioSystem::EnumerateDevices() {
++    ysAudioSystem::EnumerateDevices();
++
++    ysSDLAudioDevice *device = m_devices.NewGeneric<ysSDLAudioDevice>();
++    device->SetDeviceName("SDL Audio Device");
++}
++
++void ysSDLAudioSystem::ConnectDevice(ysAudioDevice *device, ysWindow *windowAssociation) {
++    ysAudioSystem::ConnectDevice(device, windowAssociation);
++    if (device != nullptr) {
++        static_cast<ysSDLAudioDevice *>(device)->OpenOutput();
++    }
++}
++
++void ysSDLAudioSystem::ConnectDeviceConsole(ysAudioDevice *device) {
++    ysAudioSystem::ConnectDeviceConsole(device);
++    if (device != nullptr) {
++        static_cast<ysSDLAudioDevice *>(device)->OpenOutput();
++    }
++}
++
++void ysSDLAudioSystem::DisconnectDevice(ysAudioDevice *device) {
++    if (device != nullptr) {
++        static_cast<ysSDLAudioDevice *>(device)->CloseOutput();
++    }
++    ysAudioSystem::DisconnectDevice(device);
++}
+diff --git a/src/yds_sdl_audio_wave_file.cpp b/src/yds_sdl_audio_wave_file.cpp
+new file mode 100644
+index 00000000..3253eb18
+--- /dev/null
++++ b/src/yds_sdl_audio_wave_file.cpp
+@@ -0,0 +1,88 @@
++#include "../include/yds_sdl_audio_wave_file.h"
++
++#include <SDL.h>
++#include <string.h>
++
++ysSDLAudioWaveFile::ysSDLAudioWaveFile()
++    : ysAudioFile(Platform::Linux, AudioFormat::Wave)
++{
++    m_wavBuffer = nullptr;
++    m_wavLength = 0;
++}
++
++ysSDLAudioWaveFile::~ysSDLAudioWaveFile() {
++    DestroyInternalBuffer();
++    if (m_wavBuffer != nullptr) {
++        SDL_FreeWAV(m_wavBuffer);
++        m_wavBuffer = nullptr;
++    }
++}
++
++ysAudioFile::Error ysSDLAudioWaveFile::OpenFile(const char *fname) {
++    const Error baseErr = ysAudioFile::OpenFile(fname);
++    if (baseErr != Error::None) return baseErr;
++
++    SDL_AudioSpec spec{};
++    Uint8 *buf = nullptr;
++    Uint32 len = 0;
++    if (SDL_LoadWAV(fname, &spec, &buf, &len) == nullptr) {
++        return Error::CouldNotOpenFile;
++    }
++
++    const unsigned int bitsPerSample = SDL_AUDIO_BITSIZE(spec.format);
++    if (spec.channels == 0 || bitsPerSample == 0) {
++        SDL_FreeWAV(buf);
++        return Error::InvalidFileFormat;
++    }
++
++    const unsigned int bytesPerSampleFrame = spec.channels * (bitsPerSample / 8);
++    if (bytesPerSampleFrame == 0) {
++        SDL_FreeWAV(buf);
++        return Error::InvalidFileFormat;
++    }
++
++    m_wavBuffer = buf;
++    m_wavLength = len;
++
++    m_audioParameters.m_channelCount = spec.channels;
++    m_audioParameters.m_sampleRate = spec.freq;
++    m_audioParameters.m_bitsPerSample = bitsPerSample;
++
++    m_sampleCount = len / bytesPerSampleFrame;
++    m_fileOpen = true;
++
++    return Error::None;
++}
++
++ysAudioFile::Error ysSDLAudioWaveFile::CloseFile() {
++    const Error baseErr = ysAudioFile::CloseFile();
++    if (baseErr != Error::None) return baseErr;
++
++    if (m_wavBuffer != nullptr) {
++        SDL_FreeWAV(m_wavBuffer);
++        m_wavBuffer = nullptr;
++    }
++    m_wavLength = 0;
++    m_fileOpen = false;
++
++    return Error::None;
++}
++
++ysAudioFile::Error ysSDLAudioWaveFile::GenericRead(SampleOffset offset, SampleOffset size, void *buffer) {
++    const Error baseErr = ysAudioFile::GenericRead(offset, size, buffer);
++    if (baseErr != Error::None) return baseErr;
++
++    if (m_wavBuffer == nullptr || buffer == nullptr) {
++        return Error::FileReadError;
++    }
++
++    const SampleOffset byteOffset = m_audioParameters.GetSizeFromSamples(offset);
++    const SampleOffset byteSize = m_audioParameters.GetSizeFromSamples(size);
++    if (byteOffset + byteSize > m_wavLength) {
++        return Error::ReadOutOfRange;
++    }
++
++    memcpy(buffer, m_wavBuffer + byteOffset, byteSize);
++
++    return Error::None;
++}
+diff --git a/src/yds_sdl_input_system.cpp b/src/yds_sdl_input_system.cpp
+new file mode 100644
+index 00000000..a8eab098
+--- /dev/null
++++ b/src/yds_sdl_input_system.cpp
+@@ -0,0 +1,59 @@
++#include "../include/yds_sdl_input_system.h"
++
++#include "../include/yds_input_device.h"
++#include "../include/yds_window_system.h"
++
++#include <SDL.h>
++#include <stdio.h>
++
++ysSDLInputSystem::ysSDLInputSystem() : ysInputSystem(Platform::Linux) {
++    m_primaryKeyboard = nullptr;
++    m_primaryMouse = nullptr;
++    SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
++}
++
++ysSDLInputSystem::~ysSDLInputSystem() {
++    SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
++}
++
++ysError ysSDLInputSystem::CreateDevices() {
++    YDS_ERROR_DECLARE("CreateDevices");
++
++    ysInputDevice *keyboardDev = CreateDevice(ysInputDevice::InputDeviceType::KEYBOARD, 0);
++    m_primaryKeyboard = keyboardDev->GetAsKeyboard();
++
++    ysInputDevice *mouseDev = CreateDevice(ysInputDevice::InputDeviceType::MOUSE, 0);
++    m_primaryMouse = mouseDev->GetAsMouse();
++
++    for (int i = 0; i < 4; ++i) {
++        CreateDevice(ysInputDevice::InputDeviceType::CUSTOM, i);
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysInputDevice *ysSDLInputSystem::CreateDevice(ysInputDevice::InputDeviceType type, int id) {
++    ysInputDevice *dev = m_inputDeviceArray.NewGeneric<ysInputDevice>();
++    char name[64];
++    snprintf(name, sizeof(name), "SDLDEV%03d", id);
++    dev->SetName(name);
++    dev->SetType(type);
++    dev->SetDeviceID(id);
++    dev->SetConnected(true);
++    RegisterDevice(dev);
++    return dev;
++}
++
++ysError ysSDLInputSystem::CheckDeviceStatus(ysInputDevice *device) {
++    YDS_ERROR_DECLARE("CheckDeviceStatus");
++
++    (void)device;
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysSDLInputSystem::CheckAllDevices() {
++    YDS_ERROR_DECLARE("CheckAllDevices");
++
++    SDL_GameControllerUpdate();
++    return YDS_ERROR_RETURN(ysError::None);
++}
+diff --git a/src/yds_sdl_window.cpp b/src/yds_sdl_window.cpp
+new file mode 100644
+index 00000000..2dec3542
+--- /dev/null
++++ b/src/yds_sdl_window.cpp
+@@ -0,0 +1,158 @@
++#include "../include/yds_sdl_window.h"
++#include "../include/yds_window_system.h"
++
++#include <SDL.h>
++#include <iostream>
++
++ysSDLWindow::ysSDLWindow() : ysWindow(ysWindowSystemObject::Platform::Linux) {
++    m_sdlWindow = nullptr;
++}
++
++ysSDLWindow::~ysSDLWindow() {
++    if (m_sdlWindow != nullptr) {
++        SDL_DestroyWindow(m_sdlWindow);
++        m_sdlWindow = nullptr;
++    }
++}
++
++ysError ysSDLWindow::InitializeWindow(
++    ysWindow *parent,
++    const char *title,
++    WindowStyle style,
++    int x,
++    int y,
++    int width,
++    int height,
++    ysMonitor *monitor)
++{
++    YDS_ERROR_DECLARE("InitializeWindow");
++
++    if (!CheckCompatibility(parent)) {
++        return YDS_ERROR_RETURN(ysError::IncompatiblePlatforms);
++    }
++
++    YDS_NESTED_ERROR_CALL(
++        ysWindow::InitializeWindow(parent, title, style, x, y, width, height, monitor));
++
++    if (m_sdlWindow != nullptr) {
++        SDL_DestroyWindow(m_sdlWindow);
++        m_sdlWindow = nullptr;
++    }
++
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
++    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
++    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
++    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
++
++    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
++    if (style == WindowStyle::Fullscreen) {
++        flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
++    }
++    else if (style == WindowStyle::Popup) {
++        flags |= SDL_WINDOW_BORDERLESS;
++    }
++
++    const int posX = (x == 0 && monitor != nullptr) ? monitor->GetOriginX() : x;
++    const int posY = (y == 0 && monitor != nullptr) ? monitor->GetOriginY() : y;
++
++    m_sdlWindow = SDL_CreateWindow(
++        title != nullptr ? title : "Engine Sim",
++        posX,
++        posY,
++        width > 0 ? width : 1280,
++        height > 0 ? height : 720,
++        flags);
++
++    if (m_sdlWindow == nullptr) {
++        std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << std::endl;
++        return YDS_ERROR_RETURN(ysError::ApiError);
++    }
++
++    int actualW = 0;
++    int actualH = 0;
++    SDL_GetWindowSize(m_sdlWindow, &actualW, &actualH);
++    m_width = actualW;
++    m_height = actualH;
++    m_windowState = WindowState::Visible;
++    m_active = true;
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++bool ysSDLWindow::IsVisible() {
++    if (m_sdlWindow == nullptr) return false;
++    const Uint32 flags = SDL_GetWindowFlags(m_sdlWindow);
++    return (flags & SDL_WINDOW_HIDDEN) == 0;
++}
++
++int ysSDLWindow::GetScreenWidth() const {
++    int w = m_width;
++    int h = m_height;
++    if (m_sdlWindow != nullptr) {
++        SDL_GetWindowSize(m_sdlWindow, &w, &h);
++    }
++    return w;
++}
++
++int ysSDLWindow::GetScreenHeight() const {
++    int w = m_width;
++    int h = m_height;
++    if (m_sdlWindow != nullptr) {
++        SDL_GetWindowSize(m_sdlWindow, &w, &h);
++    }
++    return h;
++}
++
++void ysSDLWindow::ScreenToLocal(int &x, int &y) const {
++    (void)x;
++    // Match ysWindowsWindow::ScreenToLocal (bottom-left UI origin).
++    y = GetScreenHeight() - y;
++}
++
++void ysSDLWindow::SetTitle(const char *title) {
++    ysWindow::SetTitle(title);
++    if (m_sdlWindow != nullptr && title != nullptr) {
++        SDL_SetWindowTitle(m_sdlWindow, title);
++    }
++}
++
++bool ysSDLWindow::SetWindowStyle(WindowStyle style) {
++    if (m_sdlWindow == nullptr) return false;
++    if (!ysWindow::SetWindowStyle(style)) return false;
++
++    if (style == WindowStyle::Fullscreen) {
++        SDL_SetWindowFullscreen(m_sdlWindow, SDL_WINDOW_FULLSCREEN_DESKTOP);
++    }
++    else {
++        SDL_SetWindowFullscreen(m_sdlWindow, 0);
++        SDL_SetWindowBordered(m_sdlWindow, style == WindowStyle::Popup ? SDL_FALSE : SDL_TRUE);
++    }
++
++    int w = 0;
++    int h = 0;
++    SDL_GetWindowSize(m_sdlWindow, &w, &h);
++    OnResizeWindow(w, h);
++
++    return true;
++}
++
++void ysSDLWindow::Close() {
++    ysWindow::Close();
++    if (m_sdlWindow != nullptr) {
++        SDL_HideWindow(m_sdlWindow);
++    }
++}
++
++void ysSDLWindow::AL_SetSize(int width, int height) {
++    if (m_sdlWindow != nullptr) {
++        SDL_SetWindowSize(m_sdlWindow, width, height);
++    }
++}
++
++void ysSDLWindow::AL_SetLocation(int x, int y) {
++    if (m_sdlWindow != nullptr) {
++        SDL_SetWindowPosition(m_sdlWindow, x, y);
++    }
++}
+diff --git a/src/yds_sdl_window_system.cpp b/src/yds_sdl_window_system.cpp
+new file mode 100644
+index 00000000..bead6c55
+--- /dev/null
++++ b/src/yds_sdl_window_system.cpp
+@@ -0,0 +1,298 @@
++#include "../include/yds_sdl_window_system.h"
++
++#include "../include/yds_sdl_window.h"
++#include "../include/yds_sdl_input_system.h"
++#include "../include/yds_monitor.h"
++#include "../include/yds_keyboard.h"
++#include "../include/yds_mouse.h"
++
++#include <SDL.h>
++
++namespace {
++
++ysKey::Code TranslateSDLKeyCode(SDL_Keycode key) {
++    if (key >= SDLK_a && key <= SDLK_z) {
++        return static_cast<ysKey::Code>(static_cast<int>(ysKey::Code::A) + (key - SDLK_a));
++    }
++    if (key >= SDLK_0 && key <= SDLK_9) {
++        return static_cast<ysKey::Code>(static_cast<int>(ysKey::Code::N0) + (key - SDLK_0));
++    }
++    if (key >= SDLK_F1 && key <= SDLK_F12) {
++        return static_cast<ysKey::Code>(static_cast<int>(ysKey::Code::F1) + (key - SDLK_F1));
++    }
++    if (key >= SDLK_KP_0 && key <= SDLK_KP_9) {
++        return static_cast<ysKey::Code>(static_cast<int>(ysKey::Code::Numpad0) + (key - SDLK_KP_0));
++    }
++
++    switch (key) {
++    case SDLK_BACKSPACE: return ysKey::Code::Back;
++    case SDLK_TAB: return ysKey::Code::Tab;
++    case SDLK_CLEAR: return ysKey::Code::Clear;
++    case SDLK_RETURN:
++    case SDLK_KP_ENTER: return ysKey::Code::Return;
++    case SDLK_LSHIFT: return ysKey::Code::LeftShift;
++    case SDLK_RSHIFT: return ysKey::Code::RightShift;
++    case SDLK_LCTRL: return ysKey::Code::LeftControl;
++    case SDLK_RCTRL: return ysKey::Code::RightControl;
++    case SDLK_LALT: return ysKey::Code::LeftMenu;
++    case SDLK_RALT: return ysKey::Code::RightMenu;
++    case SDLK_PAUSE: return ysKey::Code::Pause;
++    case SDLK_CAPSLOCK: return ysKey::Code::CapsLock;
++    case SDLK_ESCAPE: return ysKey::Code::Escape;
++    case SDLK_SPACE: return ysKey::Code::Space;
++    case SDLK_PAGEUP: return ysKey::Code::PageUp;
++    case SDLK_PAGEDOWN: return ysKey::Code::PageDown;
++    case SDLK_END: return ysKey::Code::End;
++    case SDLK_HOME: return ysKey::Code::Home;
++    case SDLK_LEFT: return ysKey::Code::Left;
++    case SDLK_UP: return ysKey::Code::Up;
++    case SDLK_RIGHT: return ysKey::Code::Right;
++    case SDLK_DOWN: return ysKey::Code::Down;
++    case SDLK_PRINTSCREEN: return ysKey::Code::PrintScreen;
++    case SDLK_INSERT: return ysKey::Code::Insert;
++    case SDLK_DELETE: return ysKey::Code::Delete;
++    case SDLK_HELP: return ysKey::Code::Help;
++    case SDLK_LGUI: return ysKey::Code::LeftWin;
++    case SDLK_RGUI: return ysKey::Code::RightWin;
++    case SDLK_KP_MULTIPLY: return ysKey::Code::Multiply;
++    case SDLK_KP_PLUS: return ysKey::Code::Add;
++    case SDLK_KP_MINUS: return ysKey::Code::Subtract;
++    case SDLK_KP_PERIOD: return ysKey::Code::Decimal;
++    case SDLK_KP_DIVIDE: return ysKey::Code::Divide;
++    case SDLK_NUMLOCKCLEAR: return ysKey::Code::NumLock;
++    case SDLK_SCROLLLOCK: return ysKey::Code::ScrollLock;
++    case SDLK_EQUALS: return ysKey::Code::OEM_Plus;
++    case SDLK_COMMA: return ysKey::Code::OEM_Comma;
++    case SDLK_MINUS: return ysKey::Code::OEM_Minus;
++    case SDLK_PERIOD: return ysKey::Code::OEM_Period;
++    case SDLK_SEMICOLON: return ysKey::Code::OEM_1;
++    case SDLK_SLASH: return ysKey::Code::OEM_2;
++    case SDLK_BACKQUOTE: return ysKey::Code::OEM_3;
++    case SDLK_LEFTBRACKET: return ysKey::Code::OEM_4;
++    case SDLK_BACKSLASH: return ysKey::Code::OEM_5;
++    case SDLK_RIGHTBRACKET: return ysKey::Code::OEM_6;
++    case SDLK_QUOTE: return ysKey::Code::OEM_7;
++    default: return ysKey::Code::Undefined;
++    }
++}
++
++ysMouse::Button TranslateSDLMouseButton(Uint8 button) {
++    switch (button) {
++    case SDL_BUTTON_LEFT: return ysMouse::Button::Left;
++    case SDL_BUTTON_RIGHT: return ysMouse::Button::Right;
++    case SDL_BUTTON_MIDDLE: return ysMouse::Button::Middle;
++    case SDL_BUTTON_X1: return ysMouse::Button::Aux_1;
++    case SDL_BUTTON_X2: return ysMouse::Button::Aux_2;
++    default: return ysMouse::Button::Count;
++    }
++}
++
++} /* namespace */
++
++ysSDLWindowSystem::ysSDLWindowSystem() : ysWindowSystem(Platform::Linux) {
++    SDL_InitSubSystem(SDL_INIT_VIDEO);
++}
++
++ysSDLWindowSystem::~ysSDLWindowSystem() {
++    SDL_QuitSubSystem(SDL_INIT_VIDEO);
++}
++
++ysError ysSDLWindowSystem::NewWindow(ysWindow **window) {
++    YDS_ERROR_DECLARE("NewWindow");
++
++    if (window == nullptr) return YDS_ERROR_RETURN(ysError::InvalidParameter);
++
++    ysSDLWindow *newWin = m_windowArray.NewGeneric<ysSDLWindow>();
++    *window = static_cast<ysWindow *>(newWin);
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysMonitor *ysSDLWindowSystem::NewMonitor() {
++    return m_monitorArray.NewGeneric<ysMonitor>();
++}
++
++void ysSDLWindowSystem::SurveyMonitors() {
++    ysWindowSystem::SurveyMonitors();
++
++    const int n = SDL_GetNumVideoDisplays();
++    for (int i = 0; i < n; ++i) {
++        ysMonitor *m = NewMonitor();
++        SDL_Rect r;
++        if (SDL_GetDisplayBounds(i, &r) == 0) {
++            m->SetOrigin(r.x, r.y);
++            m->SetLogicalSize(r.w, r.h);
++            m->SetPhysicalSize(r.w, r.h);
++            m->CalculateScaling();
++        }
++    }
++}
++
++ysSDLWindow *ysSDLWindowSystem::FindWindowById(Uint32 windowId) {
++    const int nWindows = m_windowArray.GetNumObjects();
++    for (int i = 0; i < nWindows; ++i) {
++        ysSDLWindow *win = static_cast<ysSDLWindow *>(m_windowArray.Get(i));
++        if (win != nullptr && win->GetSDLWindow() != nullptr &&
++            SDL_GetWindowID(win->GetSDLWindow()) == windowId)
++        {
++            return win;
++        }
++    }
++    return nullptr;
++}
++
++void ysSDLWindowSystem::ProcessMessages() {
++    ysSDLInputSystem *sdlInput = static_cast<ysSDLInputSystem *>(GetInputSystem());
++    ysKeyboard *keyboard = (sdlInput != nullptr) ? sdlInput->GetPrimaryKeyboard() : nullptr;
++    ysMouse *mouse = (sdlInput != nullptr) ? sdlInput->GetPrimaryMouse() : nullptr;
++
++    SDL_Event event;
++    while (SDL_PollEvent(&event)) {
++        switch (event.type) {
++        case SDL_QUIT:
++            CloseAllWindows();
++            break;
++
++        case SDL_WINDOWEVENT:
++        {
++            ysSDLWindow *target = FindWindowById(event.window.windowID);
++            if (target != nullptr) {
++                switch (event.window.event) {
++                case SDL_WINDOWEVENT_CLOSE:
++                    target->OnCloseWindow();
++                    CloseWindow(target);
++                    break;
++                case SDL_WINDOWEVENT_RESIZED:
++                case SDL_WINDOWEVENT_SIZE_CHANGED:
++                    if (event.window.data1 > 0 && event.window.data2 > 0) {
++                        target->OnResizeWindow(event.window.data1, event.window.data2);
++                    }
++                    break;
++                case SDL_WINDOWEVENT_MOVED:
++                    target->OnMoveWindow(event.window.data1, event.window.data2);
++                    break;
++                case SDL_WINDOWEVENT_FOCUS_GAINED:
++                    target->OnActivate();
++                    break;
++                case SDL_WINDOWEVENT_FOCUS_LOST:
++                    target->OnDeactivate();
++                    break;
++                default:
++                    break;
++                }
++            }
++            break;
++        }
++
++        case SDL_KEYDOWN:
++        case SDL_KEYUP:
++        {
++            const bool isDown = (event.type == SDL_KEYDOWN);
++            const ysKey::Code code = TranslateSDLKeyCode(event.key.keysym.sym);
++
++            if (isDown && event.key.repeat == 0) {
++                ysSDLWindow *target = FindWindowById(event.key.windowID);
++                if (target != nullptr) {
++                    target->OnKeyDown(static_cast<int>(code));
++                }
++            }
++
++            if (keyboard != nullptr && code != ysKey::Code::Undefined) {
++                const ysKey::State newState = isDown
++                    ? (event.key.repeat ? ysKey::State::Down : ysKey::State::DownTransition)
++                    : ysKey::State::UpTransition;
++
++                keyboard->SetKeyState(code, newState, ysKey::Variation::Undefined);
++
++                if (code == ysKey::Code::LeftShift || code == ysKey::Code::RightShift) {
++                    const ysKey::Variation var = (code == ysKey::Code::LeftShift)
++                        ? ysKey::Variation::Left
++                        : ysKey::Variation::Right;
++                    const bool anyShiftDown =
++                        keyboard->IsKeyDown(ysKey::Code::LeftShift) ||
++                        keyboard->IsKeyDown(ysKey::Code::RightShift);
++                    keyboard->SetKeyState(
++                        ysKey::Code::Shift,
++                        anyShiftDown ? newState : ysKey::State::UpTransition,
++                        var);
++                }
++                else if (code == ysKey::Code::LeftControl || code == ysKey::Code::RightControl) {
++                    const ysKey::Variation var = (code == ysKey::Code::LeftControl)
++                        ? ysKey::Variation::Left
++                        : ysKey::Variation::Right;
++                    const bool anyCtrlDown =
++                        keyboard->IsKeyDown(ysKey::Code::LeftControl) ||
++                        keyboard->IsKeyDown(ysKey::Code::RightControl);
++                    keyboard->SetKeyState(
++                        ysKey::Code::Control,
++                        anyCtrlDown ? newState : ysKey::State::UpTransition,
++                        var);
++                }
++            }
++            break;
++        }
++
++        case SDL_MOUSEMOTION:
++            if (mouse != nullptr) {
++                mouse->SetOsPosition(event.motion.x, event.motion.y);
++                mouse->UpdatePosition(event.motion.xrel, event.motion.yrel, true);
++            }
++            break;
++
++        case SDL_MOUSEBUTTONDOWN:
++        case SDL_MOUSEBUTTONUP:
++            if (mouse != nullptr) {
++                const ysMouse::Button btn = TranslateSDLMouseButton(event.button.button);
++                if (btn != ysMouse::Button::Count) {
++                    mouse->SetOsPosition(event.button.x, event.button.y);
++                    mouse->UpdateButton(
++                        btn,
++                        event.type == SDL_MOUSEBUTTONDOWN
++                            ? ysMouse::ButtonState::DownTransition
++                            : ysMouse::ButtonState::UpTransition);
++                }
++            }
++            break;
++
++        case SDL_MOUSEWHEEL:
++            if (mouse != nullptr) {
++                // Match Windows WHEEL_DELTA (120 per notch) expected by application scaling.
++                mouse->UpdateWheel(event.wheel.y * 120);
++            }
++            break;
++
++        default:
++            break;
++        }
++    }
++}
++
++void ysSDLWindowSystem::ConnectInstance(void *genericInstanceConnection) {
++    (void)genericInstanceConnection;
++}
++
++void ysSDLWindowSystem::ConfineCursor(ysWindow *window) {
++    ysWindowSystem::ConfineCursor(window);
++    if (window != nullptr && window->GetPlatform() == Platform::Linux) {
++        SDL_Window *sdlWin = static_cast<ysSDLWindow *>(window)->GetSDLWindow();
++        if (sdlWin != nullptr) {
++            SDL_SetWindowGrab(sdlWin, SDL_TRUE);
++        }
++    }
++}
++
++void ysSDLWindowSystem::ReleaseCursor() {
++    ysWindowSystem::ReleaseCursor();
++    const int nWindows = m_windowArray.GetNumObjects();
++    for (int i = 0; i < nWindows; ++i) {
++        ysSDLWindow *win = static_cast<ysSDLWindow *>(m_windowArray.Get(i));
++        if (win != nullptr && win->GetSDLWindow() != nullptr) {
++            SDL_SetWindowGrab(win->GetSDLWindow(), SDL_FALSE);
++        }
++    }
++}
++
++void ysSDLWindowSystem::SetCursorVisible(bool visible) {
++    ysWindowSystem::SetCursorVisible(visible);
++    SDL_ShowCursor(visible ? SDL_ENABLE : SDL_DISABLE);
++}
+diff --git a/src/yds_vulkan_sdl_context.cpp b/src/yds_vulkan_sdl_context.cpp
+new file mode 100644
+index 00000000..506f2657
+--- /dev/null
++++ b/src/yds_vulkan_sdl_context.cpp
+@@ -0,0 +1,50 @@
++#include "../include/yds_vulkan_sdl_context.h"
++#include "../include/yds_vulkan.h"
++#include "../include/yds_vulkan_device.h"
++#include "../include/yds_sdl_window.h"
++
++#include <SDL.h>
++#include <SDL_vulkan.h>
++
++ysVulkanSDLContext::ysVulkanSDLContext() : ysVulkanContext(ysWindowSystemObject::Platform::Linux) {
++}
++
++ysVulkanSDLContext::~ysVulkanSDLContext() {
++}
++
++ysError ysVulkanSDLContext::Create(ysVulkanDevice *device, ysWindow *window) {
++    YDS_ERROR_DECLARE("Create");
++    YDS_NESTED_ERROR_CALL(ysVulkanContext::Create(device, window));
++
++    if (window->GetPlatform() != ysWindowSystemObject::Platform::Linux) {
++        return YDS_ERROR_RETURN(ysError::IncompatiblePlatforms);
++    }
++
++    ysSDLWindow *sdlwin = static_cast<ysSDLWindow *>(window);
++    SDL_Window *win = sdlwin->GetSDLWindow();
++    if (win == nullptr) return YDS_ERROR_RETURN(ysError::InvalidParameter);
++
++    VkSurfaceKHR surface = VK_NULL_HANDLE;
++    if (!SDL_Vulkan_CreateSurface(win, device->GetInstance(), &surface)) {
++        return YDS_ERROR_RETURN(ysError::ApiError);
++    }
++
++    m_surface = surface;
++
++    if (device->GetInstance() == nullptr) {
++        // Device must create Vulkan device later with this surface
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}
++
++ysError ysVulkanSDLContext::Destroy() {
++    YDS_ERROR_DECLARE("Destroy");
++
++    if (m_surface) {
++        vkDestroySurfaceKHR(m_device->GetInstance(), m_surface, nullptr);
++        m_surface = VK_NULL_HANDLE;
++    }
++
++    return YDS_ERROR_RETURN(ysError::None);
++}

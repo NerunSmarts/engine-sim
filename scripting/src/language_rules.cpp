@@ -13,6 +13,8 @@
 #include "../include/vehicle_node.h"
 #include "../include/transmission_node.h"
 #include "../include/throttle_nodes.h"
+#include "../include/supercharger_node.h"
+#include "../include/turbocharger_node.h"
 
 es_script::LanguageRules::LanguageRules() {
     /* void */
@@ -74,6 +76,10 @@ void es_script::LanguageRules::registerBuiltinNodeTypes() {
         "__engine_sim__transmission_channel", &es_script::ObjectChannel::TransmissionChannel);
     registerBuiltinType<piranha::ChannelNode>(
         "__engine_sim__throttle_channel", &es_script::ObjectChannel::ThrottleChannel);
+    registerBuiltinType<piranha::ChannelNode>(
+        "__engine_sim__supercharger_channel", &es_script::ObjectChannel::SuperchargerChannel);
+    registerBuiltinType<piranha::ChannelNode>(
+        "__engine_sim__turbocharger_channel", &es_script::ObjectChannel::TurbochargerChannel);
 
     // Literals
     registerBuiltinType<piranha::DefaultLiteralFloatNode>(
@@ -141,12 +147,16 @@ void es_script::LanguageRules::registerBuiltinNodeTypes() {
     registerBuiltinType<ConnectIgnitionWireNode>("__engine_sim__connect_ignition_wire");
     registerBuiltinType<AddIgnitionModuleNode>("__engine_sim__add_ignition_module");
     registerBuiltinType<k_28inH2ONode>("__engine_sim__k_28inH2O");
+    registerBuiltinType<k_32inH2ONode>("__engine_sim__k_32inH2O");
     registerBuiltinType<k_CarbNode>("__engine_sim__k_carb");
     registerBuiltinType<GenerateHarmonicCamLobeNode>("__engine_sim__generate_harmonic_cam_lobe");
     registerBuiltinType<SetApplicationSettingsNode>("__engine_sim__set_application_settings");
     registerBuiltinType<SetVehicleNode>("__engine_sim__set_vehicle");
     registerBuiltinType<SetTransmissionNode>("__engine_sim__set_transmission");
     registerBuiltinType<AddGearNode>("__engine_sim__add_gear");
+    registerBuiltinType<AddSuperchargerNode>("__engine_sim__add_supercharger");
+    registerBuiltinType<AddTurboExhaustNode>("__engine_sim__add_turbo_exhaust");
+    registerBuiltinType<AddTurbochargerNode>("__engine_sim__add_turbocharger");
 
     // Objects
     registerBuiltinType<EngineNode>("__engine_sim__engine");
@@ -170,6 +180,8 @@ void es_script::LanguageRules::registerBuiltinNodeTypes() {
     registerBuiltinType<TransmissionNode>("__engine_sim__transmission");
     registerBuiltinType<DirectThrottleLinkageNode>("__engine_sim__direct_throttle_linkage");
     registerBuiltinType<GovernorNode>("__engine_sim__governor");
+    registerBuiltinType<SuperchargerNode>("__engine_sim__supercharger");
+    registerBuiltinType<TurbochargerNode>("__engine_sim__turbocharger");
 
     // String operations
     registerBuiltinType<piranha::OperationNodeSpecialized<

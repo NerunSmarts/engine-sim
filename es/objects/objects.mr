@@ -32,6 +32,8 @@ public node valvetrain_channel => __engine_sim__valvetrain_channel { /* void */ 
 public node vehicle_channel => __engine_sim__vehicle_channel { /* void */ }
 public node transmission_channel => __engine_sim__transmission_channel { /* void */ }
 public node throttle_channel => __engine_sim__throttle_channel { /* void */ }
+public node supercharger_channel => __engine_sim__supercharger_channel { /* void */ }
+public node turbocharger_channel => __engine_sim__turbocharger_channel { /* void */ }
 
 private node turbulence_to_flame_speed_ratio_default {
     alias output __out:
@@ -87,9 +89,16 @@ private node _engine => __engine_sim__engine {
     input throttle [throttle_channel];
 
     input simulation_frequency [float];
+    input max_sle_solver_steps [int];
+    input fluid_simulation_steps [int];
+
+    input convolution [float];
     input hf_gain [float];
     input jitter [float];
     input noise [float];
+
+    input heat_transfer_coefficient [float];
+    input block_temperature [float];
 
     alias output __out [engine_channel];
 }
@@ -111,9 +120,16 @@ public node engine {
         direct_throttle_linkage(gamma: throttle_gamma);
 
     input simulation_frequency: 10000;
+    input max_sle_solver_steps: 128;
+    input fluid_simulation_steps: 8;
+
+    input convolution: 1.0;
     input hf_gain: 0.01;
     input jitter: 0.5;
     input noise: 1.0;
+
+    input heat_transfer_coefficient: 100.0;
+    input block_temperature: units.K0 + 90.0 * units.C;
 
     alias output __out [_engine]:
         _engine(
@@ -130,9 +146,16 @@ public node engine {
             throttle: throttle,
 
             simulation_frequency: simulation_frequency,
+            max_sle_solver_steps: max_sle_solver_steps,
+            fluid_simulation_steps: fluid_simulation_steps,
+
+            convolution: convolution,
             hf_gain: hf_gain,
             jitter: jitter,
-            noise: noise
+            noise: noise,
+
+            heat_transfer_coefficient: heat_transfer_coefficient,
+            block_temperature: block_temperature
         );
 }
 
@@ -551,6 +574,7 @@ public node exhaust_system_parameters {
     input primary_flow_rate: k_carb(100.0);
     input audio_volume: 1.0;
     input velocity_decay: 1.0;
+    input backflow_atmospheric_mixing: 0.0;
 }
 
 private node _exhaust_system => __engine_sim__exhaust_system {
@@ -562,6 +586,7 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input audio_volume [float];
     input velocity_decay [float];
     input impulse_response [impulse_response];
+    input backflow_atmospheric_mixing [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -574,6 +599,7 @@ public node exhaust_system {
     input primary_flow_rate: parameters.primary_flow_rate;
     input audio_volume: parameters.audio_volume;
     input velocity_decay: parameters.velocity_decay;
+    input backflow_atmospheric_mixing: parameters.backflow_atmospheric_mixing;
     input impulse_response;
     alias output __out [_exhaust_system]:
         _exhaust_system(
@@ -584,7 +610,8 @@ public node exhaust_system {
             primary_flow_rate: primary_flow_rate,
             audio_volume: audio_volume,
             velocity_decay: velocity_decay,
-            impulse_response: impulse_response
+            impulse_response: impulse_response,
+            backflow_atmospheric_mixing: backflow_atmospheric_mixing
         );
 }
 
@@ -607,11 +634,97 @@ public node vehicle => __engine_sim__vehicle {
     input diff_ratio [float]: 3.42;
     input tire_radius [float]: 10 * units.inch;
     input rolling_resistance [float]: 2000;
+    input stiffness [float]: 50 * units.lb_ft / units.deg;
+    input damping [float]: 1.0;
+    input max_flex [float]: 30 * units.deg;
+    input limit_flex [bool]: true;
+    input simulate_flex [bool]: false;
+    input max_brake_force [float]: -1.0;
+
+    // Additional Community Edition compatibility parameters
+    input coeff_static_friction [float]: 0.7;
+    input coeff_dynamic_friction [float]: 0.7 * 0.7;
+    input wheel_base [float]: 70 * units.inch;
+    input track [float]: 60 * units.inch;
+    input max_brake_torque [float]: 600 * units.lb_ft;
+    input center_of_mass [float]: 3.0 * units.inch;
+    input weight_transfer_bias [float]: 1.0;
+    input vehicle_asset_file [string]: "";
 
     alias output __out [vehicle_channel];
 }
 
 public node transmission => __engine_sim__transmission {
     input max_clutch_torque [float]: 1000 * units.lb_ft;
+    input is_cvt [bool]: false;
+    input cvt_min_ratio [float]: 0.378;
+    input cvt_max_ratio [float]: 2.631;
+    input cvt_min_rpm [float]: 1500 * units.rpm;
+    input cvt_max_rpm [float]: 6000 * units.rpm;
+    input cvt_step_shift_throttle [float]: 0.55;
+    input cvt_step_count [int]: 6;
+    input cvt_kickdown_delay [float]: 0.5 * units.sec;
+    input cvt_low_speed_limit [float]: 0.0;
+    input cvt_low_speed_torque_factor [float]: 0.55;
+    input cvt_stall_rpm [float]: 0.0;
+    input cvt_lockup_speed [float]: 0.0;
+    input max_clutch_flex [float]: 5 * units.deg;
+    input limit_clutch_flex [bool]: true;
+    input clutch_stiffness [float]: 100 * units.lb_ft / units.deg;
+    input clutch_damping [float]: 1.0;
+    input simulate_flex [bool]: false;
+
     alias output __out [transmission_channel];
+}
+
+public node default_transmission {
+    alias output __out: _transmission;
+
+    transmission _transmission()
+    _transmission
+        .add_gear(3.166)
+        .add_gear(1.882)
+        .add_gear(1.296)
+        .add_gear(0.972)
+        .add_gear(0.78)
+}
+
+// Forced Induction
+public node supercharger => __engine_sim__supercharger {
+    input type [string]: "twin_screw";
+    input pulley_ratio [float]: 2.36;
+    input displacement [float]: 2.4 * units.L;
+    input volumetric_efficiency [float]: 0.90;
+    input adiabatic_efficiency [float]: 0.72;
+    input max_boost [float]: 11.6 * units.psi;
+    input bypass_threshold [float]: 0.35;
+    input bypass_flow_rate [float]: 0.015;
+    input intercooler_effectiveness [float]: 0.80;
+    input impeller_diameter [float]: 95.0 * units.mm;
+    input compressor_flow_rate [float]: k_carb(950.0);
+    input mechanical_loss_torque [float]: 2.0 * units.lb_ft;
+    input charge_pipe_volume [float]: 4.0 * units.L;
+
+    alias output __out [supercharger_channel];
+}
+
+public node turbocharger => __engine_sim__turbocharger {
+    input turbine_diameter [float]: 68.0 * units.mm;
+    input compressor_diameter [float]: 70.0 * units.mm;
+    input rotor_inertia [float]: 0.00003;
+    input compressor_efficiency [float]: 0.75;
+    input turbine_efficiency [float]: 0.76;
+    input bearing_friction [float]: 0.012;
+    input turbine_flow_rate [float]: k_carb(260.0);
+    input wastegate_flow_rate [float]: k_carb(950.0);
+    input compressor_flow_rate [float]: k_carb(900.0);
+    input max_boost [float]: 18.0 * units.psi;
+    input wastegate_gain [float]: 2.0 * units.psi;
+    input bov_threshold [float]: 2.0 * units.psi;
+    input bov_flow_rate [float]: 0.018;
+    input intercooler_effectiveness [float]: 0.82;
+    input max_speed [float]: 160000.0 * units.rpm;
+    input charge_pipe_volume [float]: 4.5 * units.L;
+
+    alias output __out [turbocharger_channel];
 }

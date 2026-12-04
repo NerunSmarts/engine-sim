@@ -29,6 +29,10 @@ void LabeledGauge::destroy() {
 }
 
 void LabeledGauge::update(float dt) {
+    if (m_checkMouse) {
+        m_mouseBounds = m_bounds;
+    }
+
     UiElement::update(dt);
 }
 

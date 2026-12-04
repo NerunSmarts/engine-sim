@@ -152,6 +152,11 @@ public node k_28inH2O => __engine_sim__k_28inH2O {
     alias output __out [float];
 }
 
+public node k_32inH2O => __engine_sim__k_32inH2O {
+    input flow [float]: 1.0;
+    alias output __out [float];
+}
+
 public node k_carb => __engine_sim__k_carb {
     input flow [float]: 1.0;
     alias output __out [float];
@@ -235,4 +240,57 @@ public node add_gear {
 
 public node set_transmission => __engine_sim__set_transmission {
     input transmission [transmission];
+}
+
+public node run {
+    input engine;
+    input transmission: transmission();
+    input vehicle: vehicle();
+
+    set_engine(engine)
+    set_transmission(transmission)
+    set_vehicle(vehicle)
+}
+
+private node _add_supercharger => __engine_sim__add_supercharger {
+    input engine [engine];
+    input supercharger [supercharger];
+    input intake [intake];
+}
+
+public node add_supercharger {
+    input supercharger;
+    input intake;
+    input this;
+    alias output __out: this;
+
+    _add_supercharger(engine: this, supercharger: supercharger, intake: intake)
+}
+
+private node _add_exhaust_system => __engine_sim__add_turbo_exhaust {
+    input turbocharger [turbocharger];
+    input exhaust_system [exhaust_system];
+}
+
+public node add_exhaust_system {
+    input exhaust_system;
+    input this;
+    alias output __out: this;
+
+    _add_exhaust_system(turbocharger: this, exhaust_system: exhaust_system)
+}
+
+private node _add_turbocharger => __engine_sim__add_turbocharger {
+    input engine [engine];
+    input turbocharger [turbocharger];
+    input intake [intake];
+}
+
+public node add_turbocharger {
+    input turbocharger;
+    input intake;
+    input this;
+    alias output __out: this;
+
+    _add_turbocharger(engine: this, turbocharger: turbocharger, intake: intake)
 }

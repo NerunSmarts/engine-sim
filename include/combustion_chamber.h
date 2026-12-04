@@ -13,9 +13,9 @@ class Engine;
 class CombustionChamber : public atg_scs::ForceGenerator {
     public:
         struct Parameters {
-            Piston *Piston;
+            ::Piston *Piston;
             CylinderHead *Head;
-            Fuel *Fuel;
+            ::Fuel *Fuel;
             Function *MeanPistonSpeedToTurbulence;
 
             double StartingPressure;
@@ -67,6 +67,8 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         void ignite();
         void update(double dt);
         void flow(double dt);
+        void flowManifolds(double dt);
+        void flowCylinderLocal(double dt);
 
         double lastEventAfr() const;
 
@@ -101,6 +103,10 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         double m_primaryToCollectorFlowRate;
         double m_cylinderCrossSectionSurfaceArea;
         double m_cylinderWidthApproximation;
+        double m_cachedVolume = 0.0;
+        double m_cachedCylinderHeight = 0.0;
+        double m_cachedCylinderSurfaceArea = 0.0;
+        double m_pistonSpeedSum = 0.0;
 
         double m_lastTimestepTotalExhaustFlow;
         double m_lastTimestepTotalIntakeFlow;

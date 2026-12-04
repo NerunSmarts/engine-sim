@@ -1,0 +1,375 @@
+import "engine_sim.mr"
+
+units units()
+constants constants()
+impulse_response_library ir_lib()
+label cycle(2 * 360 * units.deg)
+
+private node wires {
+    output wire1: ignition_wire();
+    output wire2: ignition_wire();
+    output wire3: ignition_wire();
+    output wire4: ignition_wire();
+}
+
+private node pr25dd_head {
+    input intake_camshaft;
+    input exhaust_camshaft;
+    input chamber_volume: 56.6 * units.cc;
+    input intake_runner_volume: 140.0 * units.cc;
+    input intake_runner_cross_section_area: 1.55 * units.inch * 1.55 * units.inch;
+    input exhaust_runner_volume: 45.0 * units.cc;
+    input exhaust_runner_cross_section_area: 1.2 * units.inch * 1.2 * units.inch;
+
+    input flow_attenuation: 0.96;
+    input lift_scale: 1.0;
+    input flip_display: false;
+    alias output __out: head;
+
+    function intake_flow(50 * units.thou)
+    intake_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 46 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 94 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 142 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 186 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 218 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 236 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 246 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 252 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 254 * flow_attenuation)
+
+    function exhaust_flow(50 * units.thou)
+    exhaust_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 38 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 76 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 114 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 148 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 174 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 190 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 200 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 206 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 208 * flow_attenuation)
+
+    generic_cylinder_head head(
+        chamber_volume: chamber_volume,
+        intake_runner_volume: intake_runner_volume,
+        intake_runner_cross_section_area: intake_runner_cross_section_area,
+        exhaust_runner_volume: exhaust_runner_volume,
+        exhaust_runner_cross_section_area: exhaust_runner_cross_section_area,
+
+        intake_port_flow: intake_flow,
+        exhaust_port_flow: exhaust_flow,
+        valvetrain: standard_valvetrain(
+            intake_camshaft: intake_camshaft,
+            exhaust_camshaft: exhaust_camshaft
+        ),
+        flip_display: flip_display
+    )
+}
+
+private node pr25dd_camshaft {
+    input lobe_profile;
+    input intake_lobe_profile: lobe_profile;
+    input exhaust_lobe_profile: lobe_profile;
+    input lobe_separation: 112 * units.deg;
+    input intake_lobe_center: lobe_separation;
+    input exhaust_lobe_center: lobe_separation;
+    input advance: 0 * units.deg;
+    input base_radius: 15.5 * units.mm;
+
+    output intake_cam_0: _intake_cam_0;
+    output exhaust_cam_0: _exhaust_cam_0;
+
+    camshaft_parameters params(
+        advance: advance,
+        base_radius: base_radius
+    )
+
+    camshaft _intake_cam_0(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam_0(params, lobe_profile: exhaust_lobe_profile)
+
+    label rot(180 * units.deg)
+    label rot360(360 * units.deg)
+
+    // Firing order: 1-3-4-2 (CW rotation)
+    _exhaust_cam_0
+        .add_lobe(rot360 - exhaust_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 - exhaust_lobe_center + 3 * rot) // 2
+        .add_lobe(rot360 - exhaust_lobe_center + 1 * rot) // 3
+        .add_lobe(rot360 - exhaust_lobe_center + 2 * rot) // 4
+    _intake_cam_0
+        .add_lobe(rot360 + intake_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 + intake_lobe_center + 3 * rot) // 2
+        .add_lobe(rot360 + intake_lobe_center + 1 * rot) // 3
+        .add_lobe(rot360 + intake_lobe_center + 2 * rot) // 4
+}
+
+private node turbulence_to_flame_speed_ratio {
+    alias output __out:
+        function(5.0)
+            .add_sample(0.0, 2.5)
+            .add_sample(5.0, 1.35 * 5.0)
+            .add_sample(10.0, 1.45 * 10.0)
+            .add_sample(15.0, 1.55 * 15.0)
+            .add_sample(20.0, 1.65 * 20.0)
+            .add_sample(25.0, 1.65 * 25.0)
+            .add_sample(30.0, 1.65 * 30.0)
+            .add_sample(35.0, 1.65 * 35.0)
+            .add_sample(40.0, 1.65 * 40.0)
+            .add_sample(45.0, 1.65 * 45.0);
+}
+
+public node nissan_pr25dd_i4 {
+    alias output __out: engine;
+
+    engine engine(
+        name: "Nissan PR25DD (2.5L Altima CVT)",
+        starter_torque: 85 * units.lb_ft,
+        starter_speed: 480 * units.rpm,
+        redline: 6400 * units.rpm,
+        fuel: fuel(
+            max_burning_efficiency: 0.675,
+            turbulence_to_flame_speed_ratio: turbulence_to_flame_speed_ratio()
+        ),
+        throttle_gamma: 2.0,
+        hf_gain: 0.01,
+        noise: 0.75,
+        jitter: 0.30,
+        simulation_frequency: 16000
+    )
+
+    wires wires()
+
+    label stroke(100.0 * units.mm)
+    label bore(89.0 * units.mm)
+    label rod_length(143.5 * units.mm)
+    label rod_mass(510.0 * units.g)
+    label compression_height(28.5 * units.mm)
+    label crank_mass(13.0 * units.kg)
+    label flywheel_mass(7.8 * units.kg)
+    label flywheel_radius(5.5 * units.inch)
+
+    label crank_moment(
+        disk_moment_of_inertia(mass: crank_mass, radius: stroke / 2)
+    )
+    label flywheel_moment(
+        disk_moment_of_inertia(mass: flywheel_mass, radius: flywheel_radius)
+    )
+    label other_moment(
+        disk_moment_of_inertia(mass: 3.0 * units.kg, radius: 5.0 * units.cm)
+    )
+
+    crankshaft c0(
+        throw: stroke / 2,
+        flywheel_mass: flywheel_mass,
+        mass: crank_mass,
+        friction_torque: 4.5 * units.lb_ft,
+        moment_of_inertia:
+            crank_moment + flywheel_moment + other_moment,
+        position_x: 0.0,
+        position_y: 0.0,
+        tdc: constants.pi / 2
+    )
+
+    rod_journal rj0(angle: 0.0 * units.deg)
+    rod_journal rj1(angle: 180.0 * units.deg)
+    rod_journal rj2(angle: 180.0 * units.deg)
+    rod_journal rj3(angle: 0.0 * units.deg)
+    c0
+        .add_rod_journal(rj0)
+        .add_rod_journal(rj1)
+        .add_rod_journal(rj2)
+        .add_rod_journal(rj3)
+
+    piston_parameters piston_params(
+        mass: 380.0 * units.g,
+        compression_height: compression_height,
+        wrist_pin_position: 0.0,
+        displacement: 0.0
+    )
+
+    connecting_rod_parameters cr_params(
+        mass: rod_mass,
+        moment_of_inertia: rod_moment_of_inertia(
+            mass: rod_mass,
+            length: rod_length
+        ),
+        center_of_mass: 0.0,
+        length: rod_length
+    )
+
+    intake intake(
+        plenum_volume: 1.8 * units.L,
+        plenum_cross_section_area: 22.0 * units.cm2,
+        intake_flow_rate: k_carb(780.0),
+        runner_flow_rate: k_carb(310.0),
+        runner_length: 10.5 * units.inch,
+        idle_flow_rate: k_carb(0.0),
+        idle_throttle_plate_position: 0.9978,
+        velocity_decay: 0.9
+    )
+
+    exhaust_system_parameters es_params(
+        outlet_flow_rate: k_carb(1150.0),
+        primary_tube_length: 14.0 * units.inch,
+        primary_flow_rate: k_carb(450.0),
+        velocity_decay: 1.0
+    )
+
+    exhaust_system exhaust0(
+        es_params,
+        length: 900 * units.mm,
+        audio_volume: 0.012,
+        impulse_response: ir_lib.minimal_muffling_02
+    )
+
+    cylinder_bank_parameters bank_params(
+        bore: bore,
+        deck_height: stroke / 2 + rod_length + compression_height
+    )
+
+    label spacing(94.0 * units.mm)
+
+    cylinder_bank b0(bank_params, angle: 0.0 * units.deg)
+    b0
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire1,
+            primary_length: spacing * 0.5,
+            sound_attenuation: 0.95
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire2,
+            primary_length: spacing * 1.5,
+            sound_attenuation: 0.97
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj2,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire3,
+            primary_length: spacing * 1.5,
+            sound_attenuation: 0.98
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.002)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj3,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire4,
+            primary_length: spacing * 0.5,
+            sound_attenuation: 0.96
+        )
+        .set_cylinder_head(
+            pr25dd_head(
+                intake_camshaft: camshaft.intake_cam_0,
+                exhaust_camshaft: camshaft.exhaust_cam_0
+            )
+        )
+
+    engine.add_cylinder_bank(b0)
+    engine.add_crankshaft(c0)
+
+    harmonic_cam_lobe intake_lobe(
+        duration_at_50_thou: 220 * units.deg,
+        gamma: 1.4,
+        lift: 9.8 * units.mm,
+        steps: 100
+    )
+
+    harmonic_cam_lobe exhaust_lobe(
+        duration_at_50_thou: 222 * units.deg,
+        gamma: 1.4,
+        lift: 9.6 * units.mm,
+        steps: 100
+    )
+
+    pr25dd_camshaft camshaft(
+        lobe_profile: "N/A",
+        intake_lobe_profile: intake_lobe,
+        exhaust_lobe_profile: exhaust_lobe,
+        intake_lobe_center: 110 * units.deg,
+        exhaust_lobe_center: 112 * units.deg,
+        base_radius: 15.5 * units.mm
+    )
+
+    function timing_curve(1000 * units.rpm)
+    timing_curve
+        .add_sample(0000 * units.rpm, 14 * units.deg)
+        .add_sample(1000 * units.rpm, 16 * units.deg)
+        .add_sample(2000 * units.rpm, 24 * units.deg)
+        .add_sample(3000 * units.rpm, 32 * units.deg)
+        .add_sample(4000 * units.rpm, 36 * units.deg)
+        .add_sample(5000 * units.rpm, 38 * units.deg)
+        .add_sample(6000 * units.rpm, 38 * units.deg)
+        .add_sample(7000 * units.rpm, 38 * units.deg)
+
+    ignition_module ignition_module(
+        timing_curve: timing_curve,
+        rev_limit: 6600 * units.rpm,
+        limiter_duration: 0.14
+    )
+    ignition_module
+        .connect_wire(wires.wire1, (0.0 / 4.0) * cycle)
+        .connect_wire(wires.wire3, (1.0 / 4.0) * cycle)
+        .connect_wire(wires.wire4, (2.0 / 4.0) * cycle)
+        .connect_wire(wires.wire2, (3.0 / 4.0) * cycle)
+
+    engine.add_ignition_module(ignition_module)
+}
+
+label car_mass(1580 * units.kg)
+
+private node altima_l34 {
+    alias output __out:
+        vehicle(
+            mass: car_mass,
+            drag_coefficient: 0.26,
+            cross_sectional_area: (72.9 * units.inch) * (56.7 * units.inch),
+            diff_ratio: 5.25,
+            tire_radius: 13.4 * units.inch,
+            rolling_resistance: 0.012 * car_mass * 9.81
+        );
+}
+
+// JATCO CVT8 (Xtronic CVT): variator below threshold, 6 D-Step simulated shifts above,
+// 0.5s load-down hesitation before kickdown, torque cap below 30 mph, fluid launch + lockup
+private node xtronic_cvt {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 350 * units.lb_ft,
+            is_cvt: true,
+            cvt_min_ratio: 0.378,
+            cvt_max_ratio: 2.631,
+            cvt_min_rpm: 1500 * units.rpm,
+            cvt_max_rpm: 6000 * units.rpm,
+            cvt_step_shift_throttle: 0.30,
+            cvt_step_count: 6,
+            cvt_kickdown_delay: 0.5 * units.sec,
+            cvt_low_speed_limit: 30 * units.mph,
+            cvt_low_speed_torque_factor: 0.55,
+            cvt_stall_rpm: 2300 * units.rpm,
+            cvt_lockup_speed: 14 * units.mph
+        )
+        .add_gear(2.631);
+}
+
+public node main {
+    set_engine(nissan_pr25dd_i4())
+    set_vehicle(altima_l34())
+    set_transmission(xtronic_cvt())
+}

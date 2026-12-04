@@ -14,6 +14,8 @@ MixerCluster::MixerCluster() {
     m_levelerGauge = nullptr;
     m_noise0Gauge = nullptr;
     m_noise1Gauge = nullptr;
+    m_forcedInductionGauge = nullptr;
+    m_scHighFreqGauge = nullptr;
     m_simulator = nullptr;
 }
 
@@ -133,6 +135,55 @@ void MixerCluster::initialize(EngineSimApplication *app) {
     m_noise1Gauge->m_gauge->m_needleKs = 1000.0f;
     m_noise1Gauge->m_gauge->m_needleKd = 20.0f;
     m_noise1Gauge->m_gauge->setBandCount(0);
+
+    m_forcedInductionGauge = addElement<LabeledGauge>();
+    m_forcedInductionGauge->m_title = "FI";
+    m_forcedInductionGauge->m_unit = "";
+    m_forcedInductionGauge->m_precision = 1;
+    m_forcedInductionGauge->setLocalPosition({ 0, 0 });
+    m_forcedInductionGauge->m_gauge->m_min = 0;
+    m_forcedInductionGauge->m_gauge->m_max = 100;
+    m_forcedInductionGauge->m_gauge->m_minorStep = 5;
+    m_forcedInductionGauge->m_gauge->m_majorStep = 10;
+    m_forcedInductionGauge->m_gauge->m_maxMinorTick = 1000000;
+    m_forcedInductionGauge->m_gauge->m_thetaMin = (float)constants::pi * 1.2f;
+    m_forcedInductionGauge->m_gauge->m_thetaMax = -(float)constants::pi * 0.2f;
+    m_forcedInductionGauge->m_gauge->m_needleWidth = 4.0f;
+    m_forcedInductionGauge->m_gauge->m_gamma = 1.0f;
+    m_forcedInductionGauge->m_gauge->m_needleKs = 1000.0f;
+    m_forcedInductionGauge->m_gauge->m_needleKd = 20.0f;
+    m_forcedInductionGauge->m_gauge->setBandCount(0);
+
+    m_scHighFreqGauge = addElement<LabeledGauge>();
+    m_scHighFreqGauge->m_title = "SC HF";
+    m_scHighFreqGauge->m_unit = "";
+    m_scHighFreqGauge->m_precision = 1;
+    m_scHighFreqGauge->setLocalPosition({ 0, 0 });
+    m_scHighFreqGauge->m_gauge->m_min = 0;
+    m_scHighFreqGauge->m_gauge->m_max = 100;
+    m_scHighFreqGauge->m_gauge->m_minorStep = 5;
+    m_scHighFreqGauge->m_gauge->m_majorStep = 10;
+    m_scHighFreqGauge->m_gauge->m_maxMinorTick = 1000000;
+    m_scHighFreqGauge->m_gauge->m_thetaMin = (float)constants::pi * 1.2f;
+    m_scHighFreqGauge->m_gauge->m_thetaMax = -(float)constants::pi * 0.2f;
+    m_scHighFreqGauge->m_gauge->m_needleWidth = 4.0f;
+    m_scHighFreqGauge->m_gauge->m_gamma = 1.0f;
+    m_scHighFreqGauge->m_gauge->m_needleKs = 1000.0f;
+    m_scHighFreqGauge->m_gauge->m_needleKd = 20.0f;
+    m_scHighFreqGauge->m_gauge->setBandCount(0);
+
+    LabeledGauge *dials[] = {
+        m_volumeGauge,
+        m_convolutionGauge,
+        m_highFreqFilterGauge,
+        m_noise0Gauge,
+        m_noise1Gauge,
+        m_forcedInductionGauge,
+        m_scHighFreqGauge
+    };
+    for (LabeledGauge *dial : dials) {
+        dial->setMouseHoverEnabled(true);
+    }
 }
 
 void MixerCluster::destroy() {
@@ -141,11 +192,60 @@ void MixerCluster::destroy() {
 
 void MixerCluster::update(float dt) {
     UiElement::update(dt);
+
+    if (m_app == nullptr || m_simulator == nullptr) {
+        return;
+    }
+
+    const int wheel = m_app->getEngine()->GetMouseWheel();
+    const int wheelDelta = wheel - m_lastMouseWheel;
+    m_lastMouseWheel = wheel;
+
+    if (wheelDelta != 0) {
+        const double rate = m_app->getEngine()->IsKeyDown(ysKey::Code::Space) ? 0.001 : 0.01;
+        const float delta = static_cast<float>(wheelDelta * rate * dt);
+        Synthesizer::AudioParameters params = m_simulator->synthesizer().getAudioParameters();
+        bool changed = false;
+
+        auto clamp01 = [](float v) { return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v); };
+        if (m_volumeGauge->isMouseOver()) {
+            params.volume = clamp01(params.volume + delta);
+            changed = true;
+        }
+        else if (m_convolutionGauge->isMouseOver()) {
+            params.convolution = clamp01(params.convolution + delta);
+            changed = true;
+        }
+        else if (m_highFreqFilterGauge->isMouseOver()) {
+            params.dF_F_mix = clamp01(params.dF_F_mix + delta * 0.1f);
+            changed = true;
+        }
+        else if (m_noise0Gauge->isMouseOver()) {
+            params.airNoise = clamp01(params.airNoise + delta);
+            changed = true;
+        }
+        else if (m_noise1Gauge->isMouseOver()) {
+            params.inputSampleNoise = clamp01(params.inputSampleNoise + delta);
+            changed = true;
+        }
+        else if (m_forcedInductionGauge->isMouseOver()) {
+            params.forcedInductionVolume = clamp01(params.forcedInductionVolume + delta);
+            changed = true;
+        }
+        else if (m_scHighFreqGauge->isMouseOver()) {
+            params.superchargerHighFreqVolume = clamp01(params.superchargerHighFreqVolume + delta);
+            changed = true;
+        }
+
+        if (changed) {
+            m_simulator->synthesizer().setAudioParameters(params);
+        }
+    }
 }
 
 void MixerCluster::render() {
     Grid grid;
-    grid.h_cells = 6;
+    grid.h_cells = 8;
     grid.v_cells = 1;
 
     Synthesizer::AudioParameters parameters = m_simulator->synthesizer().getAudioParameters();
@@ -165,8 +265,14 @@ void MixerCluster::render() {
     m_noise1Gauge->m_bounds = grid.get(m_bounds, 4, 0);
     m_noise1Gauge->m_gauge->m_value = (float)parameters.inputSampleNoise * 100.0f;
 
+    m_forcedInductionGauge->m_bounds = grid.get(m_bounds, 5, 0);
+    m_forcedInductionGauge->m_gauge->m_value = (float)parameters.forcedInductionVolume * 100.0f;
+
+    m_scHighFreqGauge->m_bounds = grid.get(m_bounds, 6, 0);
+    m_scHighFreqGauge->m_gauge->m_value = (float)parameters.superchargerHighFreqVolume * 1000.0f;
+
     const double gain = m_simulator->synthesizer().getLevelerGain();
-    m_levelerGauge->m_bounds = grid.get(m_bounds, 5, 0);
+    m_levelerGauge->m_bounds = grid.get(m_bounds, 7, 0);
     m_levelerGauge->m_gauge->m_value =
         100.0f * (float)((gain - parameters.levelerMinGain) / parameters.levelerMaxGain);
 
