@@ -33,7 +33,11 @@ std::string resolveRepoPath(const std::string &relPath) {
     if (std::filesystem::exists(parentPath)) {
         return parentPath;
     }
+#ifdef ENGINE_SIM_TEST_SOURCE_DIR
+    return (std::filesystem::path(ENGINE_SIM_TEST_SOURCE_DIR) / relPath).string();
+#else
     return relPath;
+#endif
 }
 
 } /* namespace */
@@ -254,6 +258,27 @@ TEST(LinuxPortTests, ErrorSystemCallStackIsThreadSafe) {
 }
 
 #ifdef ATG_ENGINE_SIM_PIRANHA_ENABLED
+TEST(LinuxPortTests, StartupLoadsCvtShowcaseAndTestCellTheme) {
+    es_script::Compiler compiler;
+    compiler.initialize();
+    compiler.addSearchPath(resolveRepoPath("assets") + "/");
+    compiler.addSearchPath(resolveRepoPath("es") + "/");
+    *es_script::Compiler::output() = es_script::Compiler::Output{};
+
+    ASSERT_TRUE(compiler.compile(resolveRepoPath("assets/main.mr")));
+    const es_script::Compiler::Output output = compiler.execute();
+    EXPECT_NE(output.engine, nullptr);
+    EXPECT_NE(output.vehicle, nullptr);
+    EXPECT_TRUE(output.transmission != nullptr && output.transmission->isCvt());
+    EXPECT_EQ(output.applicationSettings.colorBlue, 0x70DDD6);
+    EXPECT_EQ(output.applicationSettings.boostUnits, "psi");
+
+    delete output.engine;
+    delete output.vehicle;
+    delete output.transmission;
+    compiler.destroy();
+}
+
 TEST(LinuxPortTests, ScriptCompilerComposesArbitraryEngineAndTheme) {
     const std::string enginePath =
         std::filesystem::weakly_canonical(resolveRepoPath("assets/engines/atg-video-2/07_gm_ls.mr")).string();
@@ -912,6 +937,86 @@ TEST(LinuxPortTests, NissanPr25ddXtronicKickdownDelayAndLowSpeedTorqueLimit) {
     EXPECT_TRUE(h.output.transmission->isCvtStepActive());
     EXPECT_GT(kickedRatio, cruiseRatio + 0.15);
     EXPECT_GT(kickedRpm, cruiseRpm + 300.0);
+}
+
+TEST(LinuxPortTests, NissanPr25ddXtronicRevHangOnThrottleRelease) {
+    EngineTestHarness h("assets/engines/nissan/pr25dd_i4.mr");
+    ASSERT_NE(h.output.engine, nullptr);
+    ASSERT_NE(h.output.transmission, nullptr);
+    ASSERT_NE(h.output.vehicle, nullptr);
+
+    ASSERT_GT(h.crankAndMeasureIdleRpm(), 400.0);
+    h.sim.m_dyno.m_enabled = false;
+
+    h.output.transmission->changeGear(0);
+    h.output.transmission->setClutchPressure(1.0);
+    h.output.engine->setSpeedControl(1.0);
+
+    // Accelerate past 45 mph in D-Step
+    for (int f = 0; f < 420; ++f) {
+        stepFrames(h.sim, 1);
+        if (units::convert(h.output.vehicle->getSpeed(), units::mile / units::hour) >= 45.0) {
+            break;
+        }
+    }
+    const double releaseSpeedMph = units::convert(h.output.vehicle->getSpeed(), units::mile / units::hour);
+    ASSERT_GE(releaseSpeedMph, 45.0);
+    const double releaseRpm = h.output.engine->getRpm();
+    const double releaseRatio = h.output.transmission->getCvtRatio();
+    ASSERT_GT(releaseRpm, 3000.0);
+
+    // Release throttle completely -> ratio & RPM should hang briefly before smoothly descending
+    h.output.engine->setSpeedControl(0.0);
+
+    stepFrames(h.sim, 12); // +0.20s
+    const double rpmAt200ms = h.output.engine->getRpm();
+    const double ratioAt200ms = h.output.transmission->getCvtRatio();
+    const bool hangAt200ms = h.output.transmission->isCvtRevHangActive();
+
+    stepFrames(h.sim, 12); // +0.40s
+    const double rpmAt400ms = h.output.engine->getRpm();
+    const double ratioAt400ms = h.output.transmission->getCvtRatio();
+
+    stepFrames(h.sim, 18); // +0.70s (past ~0.45s hold, smoothly gliding down)
+    const double rpmAt700ms = h.output.engine->getRpm();
+    const double ratioAt700ms = h.output.transmission->getCvtRatio();
+    const bool hangAt700ms = h.output.transmission->isCvtRevHangActive();
+
+    stepFrames(h.sim, 108); // +2.50s total
+    const double rpmAt2500ms = h.output.engine->getRpm();
+    const double ratioAt2500ms = h.output.transmission->getCvtRatio();
+
+    std::cout << "[PR25DD RevHang] Release @ " << releaseSpeedMph << " mph: " << releaseRpm
+              << " RPM (ratio " << releaseRatio << ")"
+              << " | @0.20s: " << rpmAt200ms << " RPM (" << ratioAt200ms << ", hang=" << hangAt200ms << ")"
+              << " | @0.40s: " << rpmAt400ms << " RPM (" << ratioAt400ms << ")"
+              << " | @0.70s: " << rpmAt700ms << " RPM (" << ratioAt700ms << ", hang=" << hangAt700ms << ")"
+              << " | @2.50s: " << rpmAt2500ms << " RPM (" << ratioAt2500ms << ")\n";
+
+    EXPECT_TRUE(hangAt200ms);
+    EXPECT_NEAR(ratioAt200ms, releaseRatio, 0.05);
+    EXPECT_GT(rpmAt200ms, releaseRpm - 350.0);
+
+    EXPECT_FALSE(hangAt700ms);
+    EXPECT_LT(ratioAt700ms, ratioAt400ms - 0.05);
+    EXPECT_GT(rpmAt700ms, 2200.0);
+
+    EXPECT_FALSE(h.output.transmission->isCvtStepActive());
+    EXPECT_FALSE(h.output.transmission->isCvtRevHangActive());
+    EXPECT_LT(rpmAt2500ms, 1950.0);
+    EXPECT_LT(ratioAt2500ms, releaseRatio - 0.30);
+
+    // Re-tip-in during rev hang should immediately cancel rev hang and hold powerband
+    h.output.engine->setSpeedControl(1.0);
+    stepFrames(h.sim, 90);
+    const double preLiftRatio = h.output.transmission->getCvtRatio();
+    h.output.engine->setSpeedControl(0.0);
+    stepFrames(h.sim, 9); // +0.15s: actively hanging
+    EXPECT_TRUE(h.output.transmission->isCvtRevHangActive());
+    h.output.engine->setSpeedControl(1.0);
+    stepFrames(h.sim, 3); // +0.05s: re-applied throttle
+    EXPECT_FALSE(h.output.transmission->isCvtRevHangActive());
+    EXPECT_NEAR(h.output.transmission->getCvtRatio(), preLiftRatio, 0.12);
 }
 
 TEST(LinuxPortTests, RealisticTorqueCurvesAcrossMidAndHighRpm) {

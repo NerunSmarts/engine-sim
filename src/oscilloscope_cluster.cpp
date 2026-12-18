@@ -2,7 +2,21 @@
 
 #include "../include/engine_sim_application.h"
 
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
 #include <sstream>
+
+namespace {
+constexpr int CvtHistorySeconds = 6;
+constexpr int CvtSamplesPerSecond = 20;
+
+std::string formatRatio(double ratio) {
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(2) << ratio;
+    return text.str();
+}
+}
 
 OscilloscopeCluster::OscilloscopeCluster() {
     m_simulator = nullptr;
@@ -187,6 +201,10 @@ void OscilloscopeCluster::signal(UiElement *element, Event event) {
             m_currentFocusScopes[0] = m_audioWaveformScope;
             m_currentFocusScopes[1] = nullptr;
         }
+        else if (element == m_cvtRatioScope) {
+            m_currentFocusScopes[0] = m_cvtRatioScope;
+            m_currentFocusScopes[1] = nullptr;
+        }
         else if (element == m_powerScope || element == m_torqueScope) {
             m_currentFocusScopes[0] = m_torqueScope;
             m_currentFocusScopes[1] = m_powerScope;
@@ -257,12 +275,25 @@ void OscilloscopeCluster::update(float dt) {
 
     m_updateTimer -= dt;
 
+    if (m_cvtRatioScope != nullptr) {
+        m_cvtElapsedTime += dt;
+        const double ratio = m_simulator->getTransmission()->getCvtRatio();
+        if (m_cvtElapsedTime - m_cvtLastSampleTime >= 1.0 / CvtSamplesPerSecond
+                && std::isfinite(ratio)) {
+            m_cvtRatioScope->addDataPoint(m_cvtElapsedTime, ratio);
+            m_cvtLastSampleTime = m_cvtElapsedTime;
+        }
+        m_cvtRatioScope->m_xMax = m_cvtElapsedTime;
+        m_cvtRatioScope->m_xMin = m_cvtElapsedTime - CvtHistorySeconds;
+        m_cvtRatioScope->discardPointsBefore(m_cvtRatioScope->m_xMin);
+    }
+
     UiElement::update(dt);
 }
 
 void OscilloscopeCluster::render() {
     Grid grid;
-    grid.h_cells = 3;
+    grid.h_cells = m_cvtRatioScope != nullptr ? 4 : 3;
     grid.v_cells = 4;
 
     const Bounds &hpTorqueBounds = grid.get(m_bounds, 0, 3);
@@ -287,7 +318,13 @@ void OscilloscopeCluster::render() {
     const Bounds &totalExhaustPressureBounds = grid.get(m_bounds, 1, 2);
     renderScope(m_totalExhaustFlowScope, totalExhaustPressureBounds, "Total Exhaust Flow");
 
-    const Bounds &focusBounds = grid.get(m_bounds, 0, 0, 3, 2);
+    if (m_cvtRatioScope != nullptr) {
+        const Bounds tile = grid.get(m_bounds, 3, 2, 1, 2);
+        renderScope(m_cvtRatioScope, tile, "CVT ratio");
+        drawText("CVT", tile.inset(5.0f), 14.0f);
+    }
+
+    const Bounds focusBounds = grid.get(m_bounds, 0, 0, grid.h_cells, 2);
     Bounds focusTitle = focusBounds;
     focusTitle.m0.y = focusTitle.m1.y - (24.0f + 15.0f);
     Bounds focusBody = focusBounds;
@@ -296,11 +333,27 @@ void OscilloscopeCluster::render() {
     drawFrame(focusTitle, 1.0, m_app->getForegroundColor(), m_app->getBackgroundColor());
     drawFrame(focusBody, 1.0, m_app->getForegroundColor(), m_app->getBackgroundColor());
 
-    for (int i = 0; i < MaxLayeredScopes; ++i) {
-        if (m_currentFocusScopes[i] != nullptr) {
+    if (m_cvtRatioScope != nullptr && m_currentFocusScopes[0] == m_cvtRatioScope) {
+        const double ratio = m_simulator->getTransmission()->getCvtRatio();
+        drawAlignedText(formatRatio(ratio) + ":1", focusTitle.inset(8.0f), 22.0f, Bounds::rm, Bounds::rm);
+
+        if (focusBody.width() >= 125.0f && focusBody.height() >= 55.0f) {
+            const Bounds body = focusBody.inset(8.0f);
+            const Bounds plot({ body.m0.x + 37.0f, body.m0.y + 17.0f }, body.m1);
+            const Bounds ratioLabels({ body.m0.x, plot.m0.y }, body.m1);
+            const Bounds timeLabels({ plot.m0.x, body.m0.y }, { plot.m1.x, plot.m0.y });
+            drawAlignedText(formatRatio(m_cvtRatioScope->m_yMax), ratioLabels, 12.0f);
+            drawAlignedText(formatRatio(m_cvtRatioScope->m_yMin), ratioLabels, 12.0f, Bounds::bl, Bounds::bl);
+            drawAlignedText(std::to_string(CvtHistorySeconds) + " s ago", timeLabels, 12.0f, Bounds::bl, Bounds::bl);
+            drawAlignedText("Now", timeLabels, 12.0f, Bounds::br, Bounds::br);
+            m_cvtRatioScope->render(plot);
+        }
+        else m_cvtRatioScope->render(focusBody);
+    }
+    else {
+        for (int i = 0; i < MaxLayeredScopes && m_currentFocusScopes[i] != nullptr; ++i) {
             m_currentFocusScopes[i]->render(focusBody);
         }
-        else break;
     }
 
     UiElement::render();
@@ -363,6 +416,19 @@ void OscilloscopeCluster::sample() {
 
 void OscilloscopeCluster::setSimulator(Simulator *simulator) {
     m_simulator = simulator;
+    const Transmission *transmission = simulator->getTransmission();
+    if (transmission == nullptr || !transmission->isCvt()) return;
+
+    m_cvtRatioScope = addElement<Oscilloscope>(this);
+    m_cvtRatioScope->setBufferSize(CvtHistorySeconds * CvtSamplesPerSecond + 1);
+    m_cvtRatioScope->m_xMin = -CvtHistorySeconds;
+    m_cvtRatioScope->m_yMin = transmission->getCvtMinRatio();
+    m_cvtRatioScope->m_yMax = std::max(transmission->getCvtMaxRatio(), m_cvtRatioScope->m_yMin + 0.01);
+    m_cvtRatioScope->m_dynamicallyResizeY = false;
+    m_cvtRatioScope->m_drawZero = false;
+    m_cvtRatioScope->m_lineWidth = 2.0;
+    m_cvtRatioScope->i_color = m_app->getBlue();
+    m_currentFocusScopes[0] = m_cvtRatioScope;
 }
 
 void OscilloscopeCluster::renderScope(
@@ -377,10 +443,10 @@ void OscilloscopeCluster::renderScope(
 
     if (osc == m_currentFocusScopes[0]) {
         Grid grid;
-        grid.h_cells = 3;
+        grid.h_cells = m_cvtRatioScope != nullptr ? 4 : 3;
         grid.v_cells = 4;
 
-        const Bounds &focusBounds = grid.get(m_bounds, 0, 0, 3, 2);
+        const Bounds focusBounds = grid.get(m_bounds, 0, 0, grid.h_cells, 2);
         Bounds focusTitle = focusBounds;
         focusTitle.m1 -= Point(0.0f, 24.0f + 15.0f);
         Bounds focusBody = focusBounds;

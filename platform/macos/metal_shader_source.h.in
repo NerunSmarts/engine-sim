@@ -1,0 +1,5 @@
+#pragma once
+
+inline constexpr char MetalShaderSource[] = R"METAL_SHADER(
+@ENGINE_SIM_METAL_SOURCE@
+)METAL_SHADER";

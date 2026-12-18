@@ -41,6 +41,8 @@ namespace es_script {
             addInput("cvt_low_speed_torque_factor", &m_parameters.CvtLowSpeedTorqueFactor);
             addInput("cvt_stall_rpm", &m_parameters.CvtStallRpm);
             addInput("cvt_lockup_speed", &m_parameters.CvtLockupSpeed);
+            addInput("cvt_rev_hang_duration", &m_parameters.CvtRevHangDuration);
+            addInput("cvt_coast_tau", &m_parameters.CvtCoastTau);
 
             // Optional Community Edition parameters accepted for compatibility
             addInput("max_clutch_flex", &m_unusedFloat);

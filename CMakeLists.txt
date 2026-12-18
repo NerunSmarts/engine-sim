@@ -24,8 +24,16 @@ project(engine-sim)
 
 set(CMAKE_CXX_STANDARD 17)
 
+if (APPLE)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 17)
+endif ()
+
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_options(-O3 -march=native -fno-math-errno -ffp-contract=fast)
+    add_compile_options(-O3 -fno-math-errno -ffp-contract=fast)
+    if (NOT APPLE)
+        add_compile_options(-march=native)
+    endif ()
     include(CheckIPOSupported)
     check_ipo_supported(RESULT ipo_supported)
     if (ipo_supported)
@@ -340,6 +348,10 @@ target_include_directories(engine-sim-app
 
 add_subdirectory(dependencies)
 
+if (APPLE)
+    add_subdirectory(platform/macos)
+endif ()
+
 # GTEST
 
 enable_testing()
@@ -351,6 +363,9 @@ add_executable(engine-sim-test
     test/synthesizer_tests.cpp
     test/linux_port_tests.cpp
 )
+
+target_compile_definitions(engine-sim-test PRIVATE
+    ENGINE_SIM_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 target_link_libraries(engine-sim-test
     gtest_main

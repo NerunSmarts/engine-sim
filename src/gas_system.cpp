@@ -1,5 +1,7 @@
 #include "../include/gas_system.h"
 
+#include <algorithm>
+
 #include "../include/units.h"
 #include "../include/utilities.h"
 

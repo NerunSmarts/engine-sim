@@ -27,8 +27,11 @@
 #include <regex>
 #include <stdlib.h>
 #include <sstream>
+#include <utility>
 
-#if !defined(_WIN32)
+#if defined(__APPLE__)
+std::string openMacFileDialog(const std::string &title, const std::string &initialDir);
+#elif !defined(_WIN32)
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -179,7 +182,7 @@ std::string findImportFromMainMr(const std::string &mainMrPath, const std::strin
     return "";
 }
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__APPLE__)
 std::string runNativeFileDialog(const std::string &title, const std::string &initialDir) {
     int pipeFd[2];
     if (pipe(pipeFd) != 0) {
@@ -353,6 +356,16 @@ void EngineSimApplication::initialize(void *instance, ysContextObject::DeviceAPI
         else {
             enginePath = modulePath.Append("../dependencies/submodules/delta-studio/engines/basic").ToString();
             m_assetPath = modulePath.Append("../assets").ToString();
+#if defined(__APPLE__)
+            const auto sourceRoot = std::filesystem::path(modulePath.ToString()) / "../..";
+            const auto sourceEngine = sourceRoot / "dependencies/submodules/delta-studio/engines/basic";
+            const auto sourceAssets = sourceRoot / "assets";
+            if ((!std::filesystem::exists(enginePath) || !std::filesystem::exists(m_assetPath)) &&
+                std::filesystem::exists(sourceEngine) && std::filesystem::exists(sourceAssets)) {
+                enginePath = sourceEngine.string();
+                m_assetPath = sourceAssets.string();
+            }
+#endif
         }
     }
 
@@ -761,8 +774,7 @@ void EngineSimApplication::startFileDialogAsync(bool isTheme) {
         m_infoCluster->setLogMessage(isTheme ? "Select a theme script..." : "Select an engine script...");
     }
 
-    m_dialogThread = std::thread([this, isTheme, title, startDir]() {
-        const std::string chosen = runNativeFileDialog(title, startDir);
+    const auto finish = [this, isTheme](const std::string &chosen) {
         {
             std::lock_guard<std::mutex> lock(m_dialogMutex);
             m_dialogResultPath = chosen;
@@ -770,7 +782,17 @@ void EngineSimApplication::startFileDialogAsync(bool isTheme) {
             m_dialogCompleted = true;
         }
         m_dialogOpen.store(false, std::memory_order_release);
+    };
+
+#if defined(__APPLE__)
+    m_openMacDialog = [finish, title, startDir]() {
+        finish(openMacFileDialog(title, startDir));
+    };
+#else
+    m_dialogThread = std::thread([finish, title, startDir]() {
+        finish(runNativeFileDialog(title, startDir));
     });
+#endif
 #else
     (void)isTheme;
 #endif
@@ -794,6 +816,14 @@ void EngineSimApplication::reloadActiveScript() {
 }
 
 void EngineSimApplication::processPendingUiActions() {
+#if defined(__APPLE__)
+    if (m_openMacDialog) {
+        // AppKit runs a modal loop on the main thread after the simulation mutex is released.
+        auto open = std::exchange(m_openMacDialog, {});
+        open();
+    }
+#endif
+
     std::string chosenPath;
     bool chosenIsTheme = false;
     bool hasDialogResult = false;

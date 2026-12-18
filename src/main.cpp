@@ -4,6 +4,9 @@
 
 #if defined(_WIN32)
 #include <Windows.h>
+#elif defined(__APPLE__)
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
 #endif
 
 #if defined(_WIN32)
@@ -30,7 +33,12 @@ int main(int argc, char **argv) {
     (void)argv;
 
     EngineSimApplication application;
+#if defined(__APPLE__)
+    SDL_SetMainReady();
+    application.initialize(nullptr, ysContextObject::DeviceAPI::Metal);
+#else
     application.initialize(nullptr, ysContextObject::DeviceAPI::OpenGL4_0);
+#endif
     application.run();
     application.destroy();
 

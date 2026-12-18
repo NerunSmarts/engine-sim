@@ -1,6 +1,6 @@
 import "engine_sim.mr"
-import "themes/default.mr"
-import "engines/atg-video-2/01_subaru_ej25_eh.mr"
+import "themes/test_cell.mr"
+import "engines/nissan/pr25dd_i4.mr"
 
-use_default_theme()
+use_test_cell_theme()
 main()

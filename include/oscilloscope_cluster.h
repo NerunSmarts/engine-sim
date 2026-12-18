@@ -60,6 +60,9 @@ class OscilloscopeCluster : public UiElement {
             *m_currentFocusScopes[MaxLayeredScopes];
         float m_updatePeriod;
         float m_updateTimer;
+        Oscilloscope *m_cvtRatioScope = nullptr;
+        double m_cvtElapsedTime = 0.0;
+        double m_cvtLastSampleTime = -1.0;
 
         double m_torque;
         double m_power;

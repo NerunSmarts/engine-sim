@@ -1,0 +1,24 @@
+import "engine_sim.mr"
+
+unit_names units()
+
+public node use_test_cell_theme {
+    set_application_settings(
+        speed_units: units.mph,
+        pressure_units: units.inHg,
+        boost_units: units.psi,
+        torque_units: units.lb_ft,
+        power_units: units.hp,
+        color_background: 0x112026,
+        color_foreground: 0xD9E7E5,
+        color_shadow: 0x091419,
+        color_highlight1: 0xFFB861,
+        color_highlight2: 0x70DDD6,
+        color_pink: 0xDA9FCF,
+        color_red: 0xFF776B,
+        color_orange: 0xFFB861,
+        color_yellow: 0xE8D786,
+        color_blue: 0x70DDD6,
+        color_green: 0xA4D38B
+    )
+}

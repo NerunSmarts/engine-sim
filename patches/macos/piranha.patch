@@ -1,0 +1,12 @@
+diff --git a/src/standard_allocator.cpp b/src/standard_allocator.cpp
+index ca8841af..fe89a006 100644
+--- a/src/standard_allocator.cpp
++++ b/src/standard_allocator.cpp
+@@ -1,6 +1,6 @@
+ #include "../include/standard_allocator.h"
+ 
+-#include <malloc.h>
++#include <cstdlib>
+ 
+ piranha::StandardAllocator *piranha::StandardAllocator::s_global = nullptr;
+ 

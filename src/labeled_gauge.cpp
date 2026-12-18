@@ -2,6 +2,7 @@
 
 #include "../include/engine_sim_application.h"
 
+#include <algorithm>
 #include <sstream>
 #include <iomanip>
 
@@ -43,7 +44,9 @@ void LabeledGauge::render() {
     const Bounds title = bounds.verticalSplit(1.0f, 0.9f);
     const Bounds gaugeBounds = bounds.verticalSplit(0.0f, 0.9f);
 
-    drawCenteredText(m_title, title.inset(10.0f), 24.0f);
+    const float titleWidth = m_app->getTextRenderer()->CalculateWidth(m_title, 24.0f);
+    const float labelScale = std::clamp(title.width() / std::max(1.0f, titleWidth), 0.0f, 1.0f);
+    drawCenteredText(m_title, title.inset(10.0f), 24.0f * labelScale);
 
     const double value = m_gauge->m_value;
 

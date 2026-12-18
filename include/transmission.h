@@ -23,6 +23,8 @@ class Transmission {
             double CvtLowSpeedTorqueFactor = 0.55;
             double CvtStallRpm = 0.0;
             double CvtLockupSpeed = 0.0;
+            double CvtRevHangDuration = 0.0;
+            double CvtCoastTau = 0.0;
         };
 
     public:
@@ -40,9 +42,12 @@ class Transmission {
         inline int getGear() const { return m_gear; }
         inline bool isCvt() const { return m_isCvt; }
         inline double getCvtRatio() const { return m_currentCvtRatio; }
+        inline double getCvtMinRatio() const { return m_cvtMinRatio; }
+        inline double getCvtMaxRatio() const { return m_cvtMaxRatio; }
         inline bool isCvtStepActive() const { return m_isCvt && m_cvtStepActive; }
         inline int getCvtStep() const { return m_cvtStepIndex; }
         inline bool isCvtKickdownWaiting() const { return m_isCvt && m_cvtKickdownWaiting; }
+        inline bool isCvtRevHangActive() const { return m_isCvt && m_cvtRevHangTimer > 0.0; }
         inline void setClutchPressure(double pressure) { m_clutchPressure = pressure; }
         inline double getClutchPressure() const { return m_clutchPressure; }
 
@@ -79,6 +84,13 @@ class Transmission {
         double m_cvtKickdownTimer = 0.0;
         double m_cvtHeldRatio = 2.631;
         double m_cvtStepCooldown = 0.0;
+        double m_cvtRevHangDuration = 0.0;
+        double m_cvtCoastTau = 0.0;
+        double m_cvtThrottleEnvelope = 0.0;
+        double m_cvtRevHangTimer = 0.0;
+        double m_cvtRevHangRatio = 2.631;
+        double m_cvtRevHangStartThrottle = 0.0;
+        double m_cvtDashpotOpen = 0.0;
 };
 
 #endif /* ATG_ENGINE_SIM_TRANSMISSION_H */

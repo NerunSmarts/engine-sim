@@ -25,6 +25,7 @@ class Oscilloscope : public UiElement {
             const Bounds &bounds) const;
 
         void addDataPoint(double x, double y);
+        void discardPointsBefore(double x);
 
         void setBufferSize(int n);
         void reset();

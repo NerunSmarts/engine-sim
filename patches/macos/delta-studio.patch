@@ -1,0 +1,357 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8729f72e..f3edbf24 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -64,7 +64,11 @@ endif()
+ # =========================================================
+ # Boost
+ 
+-set(Boost_USE_STATIC_LIBS OFF)
++if(APPLE)
++    set(Boost_USE_STATIC_LIBS ON)
++else()
++    set(Boost_USE_STATIC_LIBS OFF)
++endif()
+ set(Boost_USE_MULTITHREADED ON)
+ set(Boost_USE_STATIC_RUNTIME OFF)
+ find_package(Boost 1.40 COMPONENTS filesystem REQUIRED)
+@@ -350,6 +354,12 @@ add_library(delta-core STATIC
+ )
+ 
+ 
++if(APPLE)
++    get_target_property(DELTA_CORE_SOURCES delta-core SOURCES)
++    list(FILTER DELTA_CORE_SOURCES EXCLUDE REGEX "src/yds_(opengl|vulkan)_")
++    set_property(TARGET delta-core PROPERTY SOURCES ${DELTA_CORE_SOURCES})
++endif()
++
+ target_link_libraries(delta-core PUBLIC
+     # Common: Boost
+     Boost::filesystem
+@@ -388,6 +398,8 @@ if (WIN32)
+         winmm
+         OpenGL32
+     )
++elseif(APPLE)
++    target_link_libraries(delta-core PUBLIC ${DELTA_SDL2_TARGETS})
+ else()
+     find_package(Vulkan REQUIRED)
+     find_package(OpenGL REQUIRED)
+diff --git a/demos/delta-basic-demo/src/main.cpp b/demos/delta-basic-demo/src/main.cpp
+index 97eed272..55a7562a 100644
+--- a/demos/delta-basic-demo/src/main.cpp
++++ b/demos/delta-basic-demo/src/main.cpp
+@@ -29,7 +29,11 @@ int main(int argc, char **argv) {
+     (void)argc;
+     (void)argv;
+ 
++#if defined(__APPLE__)
++    ysContextObject::DeviceAPI api = ysContextObject::DeviceAPI::Metal;
++#else
+     ysContextObject::DeviceAPI api = ysContextObject::DeviceAPI::OpenGL4_0;
++#endif
+     delta_demo::DemoApplication::Demo demo =
+         delta_demo::DemoApplication::Demo::DeltaBasicDemo;
+ 
+diff --git a/engines/basic/src/delta_engine.cpp b/engines/basic/src/delta_engine.cpp
+index 147b4a2c..3d4c0712 100644
+--- a/engines/basic/src/delta_engine.cpp
++++ b/engines/basic/src/delta_engine.cpp
+@@ -106,7 +106,7 @@ ysError dbasic::DeltaEngine::CreateGameWindow(const GameEngineSettings &settings
+     constexpr ysWindowSystemObject::Platform targetPlatform = ysWindowSystemObject::Platform::Windows;
+     constexpr ysAudioSystem::API targetAudioAPI = ysAudioSystem::API::DirectSound8;
+ #else
+-    constexpr ysWindowSystemObject::Platform targetPlatform = ysWindowSystemObject::Platform::Linux;
++    constexpr ysWindowSystemObject::Platform targetPlatform = ysWindowSystemObject::SDLPlatform;
+     constexpr ysAudioSystem::API targetAudioAPI = ysAudioSystem::API::SDL;
+ #endif
+ 
+@@ -127,6 +127,7 @@ ysError dbasic::DeltaEngine::CreateGameWindow(const GameEngineSettings &settings
+                 m_device->DestroyRenderingContext(m_renderingContext);
+             }
+             m_device->DestroyDevice();
++            delete m_device;
+             m_device = nullptr;
+         }
+ 
+@@ -205,6 +206,10 @@ ysError dbasic::DeltaEngine::CreateGameWindow(const GameEngineSettings &settings
+     }
+     m_audioSystem->EnumerateDevices();
+     m_audioDevice = m_audioSystem->GetPrimaryDevice();
++    if (m_audioDevice == nullptr) {
++        cleanupOnError();
++        return YDS_ERROR_RETURN(ysError::NoDevice);
++    }
+     m_audioSystem->ConnectDevice(m_audioDevice, m_gameWindow);
+ 
+     // Create the rendering context
+@@ -347,6 +352,8 @@ ysError dbasic::DeltaEngine::Destroy() {
+     YDS_NESTED_ERROR_CALL(m_device->DestroyRenderingContext(m_renderingContext));
+ 
+     YDS_NESTED_ERROR_CALL(m_device->DestroyDevice());
++    delete m_device;
++    m_device = nullptr;
+    
+     m_audioSystem->DisconnectDevice(m_audioDevice);
+     ysAudioSystem::DestroyAudioSystem(&m_audioSystem);
+@@ -462,6 +469,19 @@ ysError dbasic::DeltaEngine::InitializeShaders(const char *shaderDirectory) {
+         YDS_NESTED_ERROR_CALL(m_device->CreatePixelShader(&m_saqPixelShader, buffer, "PS"));
+     }
+ 
++    else if (m_device->GetAPI() == ysContextObject::DeviceAPI::Metal) {
++        YDS_NESTED_ERROR_CALL(m_device->CreateVertexShader(&m_vertexShader, nullptr, "engineVertex"));
++        YDS_NESTED_ERROR_CALL(m_device->CreateVertexShader(&m_vertexSkinnedShader, nullptr, "skinnedVertex"));
++        YDS_NESTED_ERROR_CALL(m_device->CreatePixelShader(&m_pixelShader, nullptr, "engineFragment"));
++        YDS_NESTED_ERROR_CALL(m_device->CreateVertexShader(&m_consoleVertexShader, nullptr, "consoleVertex"));
++        YDS_NESTED_ERROR_CALL(m_device->CreatePixelShader(&m_consolePixelShader, nullptr, "consoleFragment"));
++        YDS_NESTED_ERROR_CALL(m_device->CreateVertexShader(&m_saqVertexShader, nullptr, "screenQuadVertex"));
++        YDS_NESTED_ERROR_CALL(m_device->CreatePixelShader(&m_saqPixelShader, nullptr, "screenQuadFragment"));
++    }
++    else {
++        return YDS_ERROR_RETURN(ysError::IncompatiblePlatforms);
++    }
++
+     m_skinnedFormat.AddChannel("POSITION", 0, ysRenderGeometryChannel::ChannelFormat::R32G32B32A32_FLOAT);
+     m_skinnedFormat.AddChannel("TEXCOORD", sizeof(float) * 4, ysRenderGeometryChannel::ChannelFormat::R32G32_FLOAT);
+     m_skinnedFormat.AddChannel("NORMAL", sizeof(float) * (4 + 2), ysRenderGeometryChannel::ChannelFormat::R32G32B32A32_FLOAT);
+diff --git a/engines/basic/src/os_utilities.cpp b/engines/basic/src/os_utilities.cpp
+index 5476dd4d..0f7643af 100644
+--- a/engines/basic/src/os_utilities.cpp
++++ b/engines/basic/src/os_utilities.cpp
+@@ -4,6 +4,8 @@
+ 
+ #if defined(_WIN32)
+ #include <Windows.h>
++#elif defined(__APPLE__)
++#include <SDL.h>
+ #else
+ #include <limits.h>
+ #include <unistd.h>
+@@ -20,6 +22,12 @@ dbasic::Path dbasic::GetModulePath() {
+     fullPath.GetParentPath(&parentPath);
+ 
+     return parentPath;
++#elif defined(__APPLE__)
++    char *basePath = SDL_GetBasePath();
++    if (basePath == nullptr) return Path(".");
++    Path result(basePath);
++    SDL_free(basePath);
++    return result;
+ #else
+     char path[PATH_MAX];
+     const ssize_t len = readlink("/proc/self/exe", path, sizeof(path) - 1);
+diff --git a/include/yds_context_object.h b/include/yds_context_object.h
+index ef4d91a9..3ca555a3 100644
+--- a/include/yds_context_object.h
++++ b/include/yds_context_object.h
+@@ -12,7 +12,8 @@ public:
+         DirectX10,
+         DirectX11,
+         OpenGL4_0,
+-        Vulkan
++        Vulkan,
++        Metal
+     };
+ 
+ public:
+diff --git a/include/yds_device.h b/include/yds_device.h
+index 68a8c3a8..c2b2e377 100644
+--- a/include/yds_device.h
++++ b/include/yds_device.h
+@@ -20,7 +20,6 @@ class ysDevice : public ysContextObject {
+ protected:
+     ysDevice();
+     ysDevice(ysContextObject::DeviceAPI API);
+-    virtual ~ysDevice();
+ 
+     static constexpr int MaxRenderTargets = 2;
+ 
+@@ -32,6 +31,8 @@ public:
+     };
+ 
+ public:
++    virtual ~ysDevice();
++
+     static ysError CreateDevice(ysDevice **device, DeviceAPI API);
+ 
+     /* Main Device Interface */
+diff --git a/include/yds_math.h b/include/yds_math.h
+index 6968db71..36b59c2a 100644
+--- a/include/yds_math.h
++++ b/include/yds_math.h
+@@ -1,7 +1,11 @@
+ #ifndef YDS_MATH_H
+ #define YDS_MATH_H
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++#include <sse2neon.h>
++#else
+ #include <xmmintrin.h>
++#endif
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <string.h>
+diff --git a/include/yds_memory_base.h b/include/yds_memory_base.h
+index 4909d91e..abaa8f7d 100644
+--- a/include/yds_memory_base.h
++++ b/include/yds_memory_base.h
+@@ -3,7 +3,7 @@
+ 
+ #include "yds_base.h"
+ 
+-#include <malloc.h>
++#include <cstdlib>
+ #include <new>
+ #include <stddef.h>
+ #include <assert.h>
+diff --git a/include/yds_window_system_object.h b/include/yds_window_system_object.h
+index a7313d15..2a854be3 100644
+--- a/include/yds_window_system_object.h
++++ b/include/yds_window_system_object.h
+@@ -8,9 +8,16 @@ public:
+     enum class Platform {
+         Windows,
+         Linux,
++        MacOS,
+         Unknown,
+     };
+ 
++#if defined(__APPLE__)
++    static constexpr Platform SDLPlatform = Platform::MacOS;
++#else
++    static constexpr Platform SDLPlatform = Platform::Linux;
++#endif
++
+ public:
+     ysWindowSystemObject();
+     ysWindowSystemObject(const char *typeID, Platform platform);
+diff --git a/src/yds_device.cpp b/src/yds_device.cpp
+index b4cefef2..4b5bdf26 100644
+--- a/src/yds_device.cpp
++++ b/src/yds_device.cpp
+@@ -1,7 +1,11 @@
+ #include "../include/yds_device.h"
+ 
++#if defined(__APPLE__)
++ysDevice *CreateMetalDevice();
++#else
+ #include "../include/yds_vulkan_device.h"
+ #include "../include/yds_opengl_device.h"
++#endif
+ #if defined(_WIN32)
+ #include "../include/yds_d3d11_device.h"
+ #include "../include/yds_d3d10_device.h"
+@@ -56,14 +60,20 @@ ysError ysDevice::CreateDevice(ysDevice **newDevice, DeviceAPI API) {
+         *newDevice = new ysD3D11Device;
+         break;
+ #endif
++#if defined(__APPLE__)
++    case DeviceAPI::Metal:
++        *newDevice = CreateMetalDevice();
++        break;
++#else
+     case DeviceAPI::OpenGL4_0:
+         *newDevice = new ysOpenGLDevice;
+         break;
+     case DeviceAPI::Vulkan:
+         *newDevice = new ysVulkanDevice;
+         break;
++#endif
+     default:
+-        break;
++        return YDS_ERROR_RETURN_STATIC(ysError::IncompatiblePlatforms);
+     }
+ 
+     return YDS_ERROR_RETURN_STATIC(ysError::None);
+diff --git a/src/yds_input_system.cpp b/src/yds_input_system.cpp
+index 5f118fda..f7924430 100644
+--- a/src/yds_input_system.cpp
++++ b/src/yds_input_system.cpp
+@@ -35,7 +35,7 @@ ysError ysInputSystem::CreateInputSystem(ysInputSystem **newInputSystem, Platfor
+         *newInputSystem = new ysWindowsInputSystem();
+         break;
+ #else
+-    case Platform::Linux:
++    case ysWindowSystemObject::SDLPlatform:
+         *newInputSystem = new ysSDLInputSystem();
+         break;
+ #endif
+diff --git a/src/yds_sdl_input_system.cpp b/src/yds_sdl_input_system.cpp
+index a8eab098..dc6ef52f 100644
+--- a/src/yds_sdl_input_system.cpp
++++ b/src/yds_sdl_input_system.cpp
+@@ -6,7 +6,7 @@
+ #include <SDL.h>
+ #include <stdio.h>
+ 
+-ysSDLInputSystem::ysSDLInputSystem() : ysInputSystem(Platform::Linux) {
++ysSDLInputSystem::ysSDLInputSystem() : ysInputSystem(ysWindowSystemObject::SDLPlatform) {
+     m_primaryKeyboard = nullptr;
+     m_primaryMouse = nullptr;
+     SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+diff --git a/src/yds_sdl_window.cpp b/src/yds_sdl_window.cpp
+index 2dec3542..4a77b68a 100644
+--- a/src/yds_sdl_window.cpp
++++ b/src/yds_sdl_window.cpp
+@@ -4,7 +4,7 @@
+ #include <SDL.h>
+ #include <iostream>
+ 
+-ysSDLWindow::ysSDLWindow() : ysWindow(ysWindowSystemObject::Platform::Linux) {
++ysSDLWindow::ysSDLWindow() : ysWindow(ysWindowSystemObject::SDLPlatform) {
+     m_sdlWindow = nullptr;
+ }
+ 
+@@ -39,6 +39,9 @@ ysError ysSDLWindow::InitializeWindow(
+         m_sdlWindow = nullptr;
+     }
+ 
++#if defined(__APPLE__)
++    Uint32 flags = SDL_WINDOW_METAL | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
++#else
+     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+@@ -47,6 +50,7 @@ ysError ysSDLWindow::InitializeWindow(
+     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+ 
+     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
++#endif
+     if (style == WindowStyle::Fullscreen) {
+         flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+     }
+diff --git a/src/yds_sdl_window_system.cpp b/src/yds_sdl_window_system.cpp
+index bead6c55..99d561d9 100644
+--- a/src/yds_sdl_window_system.cpp
++++ b/src/yds_sdl_window_system.cpp
+@@ -89,7 +89,7 @@ ysMouse::Button TranslateSDLMouseButton(Uint8 button) {
+ 
+ } /* namespace */
+ 
+-ysSDLWindowSystem::ysSDLWindowSystem() : ysWindowSystem(Platform::Linux) {
++ysSDLWindowSystem::ysSDLWindowSystem() : ysWindowSystem(ysWindowSystemObject::SDLPlatform) {
+     SDL_InitSubSystem(SDL_INIT_VIDEO);
+ }
+ 
+@@ -273,7 +273,7 @@ void ysSDLWindowSystem::ConnectInstance(void *genericInstanceConnection) {
+ 
+ void ysSDLWindowSystem::ConfineCursor(ysWindow *window) {
+     ysWindowSystem::ConfineCursor(window);
+-    if (window != nullptr && window->GetPlatform() == Platform::Linux) {
++    if (window != nullptr && window->GetPlatform() == ysWindowSystemObject::SDLPlatform) {
+         SDL_Window *sdlWin = static_cast<ysSDLWindow *>(window)->GetSDLWindow();
+         if (sdlWin != nullptr) {
+             SDL_SetWindowGrab(sdlWin, SDL_TRUE);
+diff --git a/src/yds_window_system.cpp b/src/yds_window_system.cpp
+index a8e07e17..af93b8ae 100644
+--- a/src/yds_window_system.cpp
++++ b/src/yds_window_system.cpp
+@@ -54,7 +54,7 @@ ysError ysWindowSystem::CreateWindowSystem(ysWindowSystem **newSystem, Platform
+         *newSystem = new ysWindowsWindowSystem();
+         break;
+ #else
+-    case Platform::Linux:
++    case ysWindowSystemObject::SDLPlatform:
+         *newSystem = new ysSDLWindowSystem();
+         break;
+ #endif

@@ -28,6 +28,9 @@
 
 #include <atomic>
 #include <condition_variable>
+#if defined(__APPLE__)
+#include <functional>
+#endif
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -148,6 +151,9 @@ class EngineSimApplication {
         std::atomic<bool> m_reloadRequested{ false };
         std::atomic<bool> m_exitRequested{ false };
         std::atomic<bool> m_dialogOpen{ false };
+#if defined(__APPLE__)
+        std::function<void()> m_openMacDialog;
+#endif
         std::thread m_dialogThread;
         std::mutex m_dialogMutex;
         bool m_dialogCompleted = false;

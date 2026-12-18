@@ -44,6 +44,8 @@ void Transmission::initialize(const Parameters &params) {
     m_cvtLowSpeedTorqueFactor = std::clamp(params.CvtLowSpeedTorqueFactor, 0.1, 1.0);
     m_cvtStallRpm = std::max(0.0, params.CvtStallRpm);
     m_cvtLockupSpeed = std::max(0.0, params.CvtLockupSpeed);
+    m_cvtRevHangDuration = std::max(0.0, params.CvtRevHangDuration);
+    m_cvtCoastTau = std::max(0.0, params.CvtCoastTau);
     m_cvtStepActive = false;
     m_cvtStepIndex = 0;
     m_currentCvtRatio = m_cvtMaxRatio;
@@ -52,6 +54,11 @@ void Transmission::initialize(const Parameters &params) {
     m_cvtKickdownTimer = 0.0;
     m_cvtHeldRatio = m_cvtMaxRatio;
     m_cvtStepCooldown = 0.0;
+    m_cvtThrottleEnvelope = 0.0;
+    m_cvtRevHangTimer = 0.0;
+    m_cvtRevHangRatio = m_cvtMaxRatio;
+    m_cvtRevHangStartThrottle = 0.0;
+    m_cvtDashpotOpen = 0.0;
 }
 
 void Transmission::update(double dt) {
@@ -67,6 +74,11 @@ void Transmission::update(double dt) {
             m_cvtKickdownTimer = 0.0;
             m_cvtHeldRatio = m_cvtMaxRatio;
             m_cvtStepCooldown = 0.0;
+            m_cvtThrottleEnvelope = 0.0;
+            m_cvtRevHangTimer = 0.0;
+            m_cvtRevHangRatio = m_cvtMaxRatio;
+            m_cvtRevHangStartThrottle = 0.0;
+            m_cvtDashpotOpen = 0.0;
         }
     }
     else {
@@ -79,6 +91,28 @@ void Transmission::update(double dt) {
             const double vCar = m_vehicle->getSpeed();
             const double tireRadius = m_vehicle->getTireRadius();
             const double diffRatio = m_vehicle->getDiffRatio();
+
+            // Subtle DBW throttle dashpot on snap release above idle to smooth overrun transition
+            if (m_cvtRevHangDuration > 0.0) {
+                if (driverThrottleOpen >= m_cvtDashpotOpen) {
+                    m_cvtDashpotOpen = driverThrottleOpen;
+                }
+                else {
+                    const double engineRpm = std::abs(m_engine->getRpm());
+                    constexpr double dashpotCap = 0.022;
+                    if (engineRpm > 1250.0 && m_cvtDashpotOpen > driverThrottleOpen) {
+                        m_cvtDashpotOpen = std::min(m_cvtDashpotOpen, std::max(driverThrottleOpen, dashpotCap));
+                        const double dashpotAlpha = 1.0 - std::exp(-dt / 0.12);
+                        m_cvtDashpotOpen += (driverThrottleOpen - m_cvtDashpotOpen) * dashpotAlpha;
+                        if (m_cvtDashpotOpen > driverThrottleOpen) {
+                            m_engine->setThrottle(1.0 - m_cvtDashpotOpen);
+                        }
+                    }
+                    else {
+                        m_cvtDashpotOpen = driverThrottleOpen;
+                    }
+                }
+            }
 
             // Low-speed DBW torque/HP management beneath cvt_low_speed_limit (e.g. 30 mph)
             if (m_cvtLowSpeedLimit > 0.0 && vCar < m_cvtLowSpeedLimit) {
@@ -178,6 +212,45 @@ void Transmission::update(double dt) {
                 : m_cvtMaxRatio;
             const double variatorDesired = std::clamp(variatorIdeal, m_cvtMinRatio, m_cvtMaxRatio);
 
+            if (driverThrottleOpen >= m_cvtThrottleEnvelope) {
+                m_cvtThrottleEnvelope = driverThrottleOpen;
+            }
+            else {
+                const double envAlpha = 1.0 - std::exp(-dt / 0.30);
+                m_cvtThrottleEnvelope += (driverThrottleOpen - m_cvtThrottleEnvelope) * envAlpha;
+            }
+
+            if (m_cvtRevHangTimer > 0.0) {
+                m_cvtRevHangTimer = std::max(0.0, m_cvtRevHangTimer - dt);
+                m_cvtRevHangStartThrottle = std::min(m_cvtRevHangStartThrottle, driverThrottleOpen);
+                const bool throttleReapplied =
+                    (driverThrottleOpen >= m_cvtRevHangStartThrottle + 0.06) &&
+                    (driverThrottleOpen >= 0.08);
+                if (throttleReapplied || variatorDesired >= m_cvtRevHangRatio * 0.99) {
+                    m_cvtRevHangTimer = 0.0;
+                }
+            }
+            else if (m_cvtRevHangDuration > 0.0 &&
+                     !m_cvtKickdownWaiting &&
+                     vCar > 1.0)
+            {
+                const double throttleDrop = m_cvtThrottleEnvelope - driverThrottleOpen;
+                const bool throttleReleased =
+                    (driverThrottleOpen < 0.08 || driverThrottleOpen < m_cvtThrottleEnvelope * 0.35) &&
+                    (throttleDrop >= 0.025);
+                const bool wouldDropRpm =
+                    (variatorDesired < m_currentCvtRatio * 0.97) ||
+                    (m_cvtStepActive && driverThrottleOpen < std::max(0.0, m_cvtStepShiftThrottle - 0.08));
+
+                if (throttleReleased && wouldDropRpm) {
+                    const double dropScale = std::clamp(0.60 + 0.40 * (throttleDrop / 0.40), 0.60, 1.0);
+                    m_cvtRevHangTimer = m_cvtRevHangDuration * dropScale;
+                    m_cvtRevHangRatio = m_currentCvtRatio;
+                    m_cvtRevHangStartThrottle = driverThrottleOpen;
+                    m_cvtThrottleEnvelope = driverThrottleOpen;
+                }
+            }
+
             const bool wantsStepEntry =
                 stepsEnabled && !m_cvtStepActive && (driverThrottleOpen >= m_cvtStepShiftThrottle);
             const double candidateDesired = wantsStepEntry
@@ -218,6 +291,10 @@ void Transmission::update(double dt) {
 
             if (m_cvtKickdownWaiting) {
                 desiredRatio = m_cvtHeldRatio;
+                responseTau = 0.08;
+            }
+            else if (m_cvtRevHangTimer > 0.0) {
+                desiredRatio = std::max(variatorDesired, m_cvtRevHangRatio);
                 responseTau = 0.08;
             }
             else {
@@ -265,7 +342,18 @@ void Transmission::update(double dt) {
                 }
                 else {
                     desiredRatio = variatorDesired;
-                    responseTau = (desiredRatio > m_currentCvtRatio) ? 0.30 : 0.20;
+                    if (desiredRatio > m_currentCvtRatio) {
+                        responseTau = 0.30;
+                    }
+                    else {
+                        const double coastTau = (m_cvtCoastTau > 0.0)
+                            ? m_cvtCoastTau
+                            : ((m_cvtRevHangDuration > 0.0) ? 0.75 : 0.20);
+                        const double liftFactor = 1.0 - std::clamp(driverThrottleOpen / 0.25, 0.0, 1.0);
+                        responseTau = (coastTau > 0.28)
+                            ? (0.28 + (coastTau - 0.28) * liftFactor)
+                            : coastTau;
+                    }
                 }
 
                 if (m_cvtKickingDown && m_currentCvtRatio >= desiredRatio * 0.96) {
